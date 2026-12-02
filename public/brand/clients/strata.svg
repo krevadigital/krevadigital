@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 48" fill="none">
+  <rect x="4" y="10" width="32" height="7" rx="3.5" fill="#0B1B4D"/>
+  <rect x="8" y="20.5" width="28" height="7" rx="3.5" fill="#0E4FCA"/>
+  <rect x="4" y="31" width="32" height="7" rx="3.5" fill="#0B1B4D"/>
+  <text x="46" y="30" fill="#0B1B4D" font-family="system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" letter-spacing="0.05em">STRATA</text>
+</svg>

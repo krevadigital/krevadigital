@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 48" fill="none">
+  <rect x="6" y="10" width="12" height="28" rx="2" fill="#0B1B4D"/>
+  <rect x="22" y="16" width="12" height="22" rx="2" fill="#0E4FCA"/>
+  <text x="46" y="30" fill="#0B1B4D" font-family="system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="700" letter-spacing="0.03em">MONOLITH</text>
+</svg>

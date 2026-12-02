@@ -1,0 +1,395 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model AdminUser {
+  id        String   @id @default(cuid())
+  clerkId   String   @unique
+  email     String   @unique
+  name      String?
+  avatarUrl String?
+  role      Role     @default(EDITOR)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([clerkId])
+  @@index([email])
+}
+
+model Service {
+  id               String           @id @default(cuid())
+  title            String
+  slug             String           @unique
+  shortDescription String
+  description      String
+  deliverables     Json
+  faqs             Json?
+  icon             String?
+  sortOrder        Int              @default(0)
+  status           ContentStatus    @default(PUBLISHED)
+  metaTitle        String?
+  metaDescription  String?
+  ogImage          String?
+  canonicalUrl     String?
+  noindex          Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  hireLabel        String?
+  hireRole         HireRole         @default(DESIGNER)
+  imageUrl         String?
+  projects         ProjectService[]
+
+  @@index([slug])
+  @@index([status])
+  @@index([sortOrder])
+}
+
+model Category {
+  id              String            @id @default(cuid())
+  name            String
+  slug            String            @unique
+  description     String?
+  coverImage      String?
+  sortOrder       Int               @default(0)
+  metaTitle       String?
+  metaDescription String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  projects        ProjectCategory[]
+
+  @@index([slug])
+  @@index([sortOrder])
+}
+
+model Project {
+  id               String            @id @default(cuid())
+  title            String
+  slug             String            @unique
+  shortDescription String
+  description      String?
+  challenge        String?
+  solution         String?
+  result           String?
+  clientName       String
+  year             String
+  servicesProvided Json
+  projectUrl       String?
+  featured         Boolean           @default(false)
+  sortOrder        Int               @default(0)
+  status           ContentStatus     @default(DRAFT)
+  metaTitle        String?
+  metaDescription  String?
+  ogImage          String?
+  canonicalUrl     String?
+  noindex          Boolean           @default(false)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  categories       ProjectCategory[]
+  images           ProjectImage[]
+  services         ProjectService[]
+
+  @@index([slug])
+  @@index([status])
+  @@index([featured])
+  @@index([sortOrder])
+}
+
+model ProjectImage {
+  id        String   @id @default(cuid())
+  projectId String
+  url       String
+  alt       String
+  sortOrder Int      @default(0)
+  isCover   Boolean  @default(false)
+  createdAt DateTime @default(now())
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([isCover])
+}
+
+model ProjectCategory {
+  projectId  String
+  categoryId String
+  assignedAt DateTime @default(now())
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, categoryId])
+  @@index([projectId])
+  @@index([categoryId])
+}
+
+model ProjectService {
+  projectId  String
+  serviceId  String
+  assignedAt DateTime @default(now())
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  service    Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, serviceId])
+  @@index([projectId])
+  @@index([serviceId])
+}
+
+model Post {
+  id              String        @id @default(cuid())
+  title           String
+  slug            String        @unique
+  excerpt         String
+  content         String
+  coverImage      String?
+  authorName      String        @default("Studio Editorial")
+  authorRole      String        @default("Director")
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  sortOrder       Int           @default(0)
+  metaTitle       String?
+  metaDescription String?
+  ogImage         String?
+  canonicalUrl    String?
+  noindex         Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  tags            PostTag[]
+
+  @@index([slug])
+  @@index([status])
+  @@index([publishedAt])
+}
+
+model Tag {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  slug      String    @unique
+  createdAt DateTime  @default(now())
+  posts     PostTag[]
+
+  @@index([slug])
+}
+
+model PostTag {
+  postId String
+  tagId  String
+  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([postId, tagId])
+  @@index([postId])
+  @@index([tagId])
+}
+
+model Testimonial {
+  id              String        @id @default(cuid())
+  clientName      String
+  clientRole      String
+  company         String
+  clientPhoto     String?
+  quote           String
+  rating          Int?          @default(5)
+  linkedProjectId String?
+  featured        Boolean       @default(false)
+  status          ContentStatus @default(PUBLISHED)
+  sortOrder       Int           @default(0)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  photoAlt        String?
+
+  @@index([status])
+  @@index([featured])
+  @@index([sortOrder])
+}
+
+model Client {
+  id         String        @id @default(cuid())
+  name       String
+  logoUrl    String
+  websiteUrl String?
+  sortOrder  Int           @default(0)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  location   String?
+  logoAlt    String?
+  status     ContentStatus @default(PUBLISHED)
+
+  @@index([status])
+  @@index([sortOrder])
+}
+
+model TeamMember {
+  id        String   @id @default(cuid())
+  name      String
+  role      String
+  bio       String?
+  photoUrl  String?
+  sortOrder Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([active])
+  @@index([sortOrder])
+}
+
+model Enquiry {
+  id              String        @id @default(cuid())
+  referenceNumber String        @unique
+  name            String
+  email           String
+  phone           String?
+  company         String?
+  serviceType     String
+  budgetRange     String
+  timeline        String
+  description     String
+  attachmentUrl   String?
+  status          EnquiryStatus @default(NEW)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  hireType        String?
+  notes           EnquiryNote[]
+
+  @@index([email])
+  @@index([status])
+  @@index([hireType])
+  @@index([createdAt])
+}
+
+model EnquiryNote {
+  id          String   @id @default(cuid())
+  enquiryId   String
+  authorEmail String
+  note        String
+  createdAt   DateTime @default(now())
+  enquiry     Enquiry  @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+
+  @@index([enquiryId])
+}
+
+model MediaAsset {
+  id        String   @id @default(cuid())
+  url       String
+  publicId  String   @unique
+  fileName  String
+  fileType  String
+  fileSize  Int
+  altText   String?
+  width     Int?
+  height    Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([fileType])
+  @@index([createdAt])
+}
+
+model SiteSetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  description String?
+  group       String   @default("general")
+  updatedAt   DateTime @updatedAt
+
+  @@index([key])
+  @@index([group])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  adminEmail String
+  action     String
+  entityType String
+  entityId   String?
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([adminEmail])
+  @@index([entityType])
+  @@index([createdAt])
+}
+
+model AdminGateSession {
+  id             String            @id @default(cuid())
+  userId         String
+  adminEmail     String
+  clerkSessionId String?
+  issuedAt       DateTime          @default(now())
+  lastActiveAt   DateTime          @default(now())
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  revokeReason   String?
+  tabs           AdminTabSession[]
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model AdminTabSession {
+  id           String           @id @default(cuid())
+  gateId       String
+  tabTokenHash String           @unique
+  lastSeenAt   DateTime         @default(now())
+  closingAt    DateTime?
+  closedAt     DateTime?
+  createdAt    DateTime         @default(now())
+  gate         AdminGateSession @relation(fields: [gateId], references: [id], onDelete: Cascade)
+
+  @@index([gateId, closedAt, lastSeenAt])
+}
+
+model Statistic {
+  id           String   @id @default(cuid())
+  value        Float
+  prefix       String?
+  suffix       String?
+  label        String
+  displayOrder Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([isActive, displayOrder])
+}
+
+model UrlRedirect {
+  id         String   @id @default(cuid())
+  fromPath   String   @unique
+  toPath     String
+  statusCode Int      @default(301)
+  entityType String   @default("Service")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([fromPath])
+}
+
+enum Role {
+  ADMIN
+  EDITOR
+}
+
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum EnquiryStatus {
+  NEW
+  CONTACTED
+  QUOTED
+  WON
+  LOST
+}
+
+enum HireRole {
+  DESIGNER
+  DEVELOPER
+  NONE
+}
