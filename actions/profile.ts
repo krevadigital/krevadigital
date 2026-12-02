@@ -121,3 +121,33 @@ export async function changeOwnPassword(input: {
 
   return { success: true };
 }
+
+export async function toggleOwnOtp(enabled: boolean) {
+  const currentAdmin = await requireAdminAuth(
+    [AdminRole.SUPER_ADMIN, AdminRole.ADMIN],
+    { redirectOnFail: false }
+  );
+
+  const parsed = z.boolean().safeParse(enabled);
+  if (!parsed.success) {
+    throw new Error("Invalid OTP setting value.");
+  }
+
+  const updated = await prisma.admin.update({
+    where: { id: currentAdmin.id },
+    data: { otpEnabled: parsed.data },
+    select: { id: true, otpEnabled: true },
+  });
+
+  await logAdminActivity(
+    updated.otpEnabled ? "ADMIN_OTP_ENABLED" : "ADMIN_OTP_DISABLED",
+    "Admin",
+    updated.id,
+    { otpEnabled: updated.otpEnabled }
+  );
+
+  revalidatePath("/admin/profile");
+  revalidatePath("/admin/admins");
+
+  return { success: true, otpEnabled: updated.otpEnabled };
+}

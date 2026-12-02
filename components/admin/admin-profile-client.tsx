@@ -15,12 +15,13 @@ import {
   Loader2,
   Mail,
   Shield,
+  ShieldCheck,
   Trash2,
   Upload,
   User,
   X,
 } from "lucide-react";
-import { changeOwnPassword, updateOwnProfile } from "@/actions/profile";
+import { changeOwnPassword, toggleOwnOtp, updateOwnProfile } from "@/actions/profile";
 import { AdminAvatar } from "@/components/admin/admin-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,7 @@ interface AdminProfileClientProps {
     role: string;
     profileImage: string | null;
     emailVerified: boolean;
+    otpEnabled: boolean;
     createdAtIso: string;
     lastLoginAtIso: string | null;
   };
@@ -73,13 +75,45 @@ export function AdminProfileClient({ profile }: AdminProfileClientProps) {
   const [showPasswords, setShowPasswords] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
 
+  const [otpEnabled, setOtpEnabled] = useState(profile.otpEnabled);
+  const [togglingOtp, setTogglingOtp] = useState(false);
+
   const [feedback, setFeedback] = useState<{
     tone: "success" | "error";
     text: string;
   } | null>(null);
 
   useEffect(() => {
-    return () => {
+    const handleToggleOtp = async () => {
+    if (togglingOtp) return;
+    const next = !otpEnabled;
+    setTogglingOtp(true);
+    setFeedback(null);
+
+    try {
+      const res = await toggleOwnOtp(next);
+      setOtpEnabled(res.otpEnabled);
+      setFeedback({
+        tone: "success",
+        text: res.otpEnabled
+          ? "Email OTP verification is now ON. A 6-digit code will be sent to your email when you sign in."
+          : "Email OTP verification is now OFF. You can sign in directly without an email OTP code.",
+      });
+      router.refresh();
+    } catch (err) {
+      setFeedback({
+        tone: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to update email OTP setting.",
+      });
+    } finally {
+      setTogglingOtp(false);
+    }
+  };
+
+  return () => {
       if (previewUrl) {
         URL.revokeObjectURL(previewUrl);
       }
@@ -305,6 +339,35 @@ export function AdminProfileClient({ profile }: AdminProfileClientProps) {
       });
     } finally {
       setChangingPassword(false);
+    }
+  };
+
+  const handleToggleOtp = async () => {
+    if (togglingOtp) return;
+    const next = !otpEnabled;
+    setTogglingOtp(true);
+    setFeedback(null);
+
+    try {
+      const res = await toggleOwnOtp(next);
+      setOtpEnabled(res.otpEnabled);
+      setFeedback({
+        tone: "success",
+        text: res.otpEnabled
+          ? "Email OTP verification is now ON. A 6-digit code will be sent to your email when you sign in."
+          : "Email OTP verification is now OFF. You can sign in directly without an email OTP code.",
+      });
+      router.refresh();
+    } catch (err) {
+      setFeedback({
+        tone: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to update email OTP setting.",
+      });
+    } finally {
+      setTogglingOtp(false);
     }
   };
 
@@ -558,6 +621,58 @@ export function AdminProfileClient({ profile }: AdminProfileClientProps) {
                   </Button>
                 </div>
               </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="border-b border-[var(--border)]">
+              <CardTitle className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[var(--accent)]" />
+                <span>Email OTP Verification (2FA)</span>
+              </CardTitle>
+              <CardDescription>
+                Control whether a 6-digit verification code is sent to your
+                email on sign-in.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-[var(--navy)]">
+                      Login Email OTP
+                    </span>
+                    <Badge variant={otpEnabled ? "success" : "secondary"}>
+                      {otpEnabled ? "ON" : "OFF"}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-[var(--muted)] leading-relaxed">
+                    {otpEnabled
+                      ? "When ON, signing in sends a 6-digit one-time code to your email via Gmail SMTP."
+                      : "When OFF, no OTP email is sent during sign-in (password authentication only)."}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={otpEnabled}
+                  aria-label="Toggle login email OTP verification"
+                  disabled={togglingOtp}
+                  onClick={handleToggleOtp}
+                  className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
+                    otpEnabled
+                      ? "bg-[var(--accent)] border-[var(--accent)]"
+                      : "bg-slate-200 border-slate-300"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-sm transition-transform ${
+                      otpEnabled ? "translate-x-7" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
             </CardContent>
           </Card>
 

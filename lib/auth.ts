@@ -22,6 +22,7 @@ export interface AuthenticatedAdmin {
   status: AdminStatus;
   profileImage: string | null;
   emailVerified: boolean;
+  otpEnabled: boolean;
   createdAt: Date;
   lastLoginAt: Date | null;
 }
@@ -114,6 +115,7 @@ const resolveAuthenticatedAdmin = cache(async (): Promise<SessionResolution> => 
             status: true,
             profileImage: true,
             emailVerified: true,
+            otpEnabled: true,
             createdAt: true,
             lastLoginAt: true,
           },
@@ -208,6 +210,7 @@ const resolveAuthenticatedAdmin = cache(async (): Promise<SessionResolution> => 
         status: session.admin.status,
         profileImage: session.admin.profileImage,
         emailVerified: session.admin.emailVerified,
+        otpEnabled: session.admin.otpEnabled,
         createdAt: session.admin.createdAt,
         lastLoginAt: session.admin.lastLoginAt,
       },

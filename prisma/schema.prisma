@@ -17,6 +17,7 @@ model Admin {
   role                 AdminRole            @default(ADMIN)
   status               AdminStatus          @default(ACTIVE)
   emailVerified        Boolean              @default(false)
+  otpEnabled           Boolean              @default(true)
   createdById          String?
   createdBy            Admin?               @relation("AdminCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   createdAdmins        Admin[]              @relation("AdminCreatedBy")

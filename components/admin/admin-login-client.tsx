@@ -18,6 +18,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  ADMIN_BROADCAST_CHANNEL,
+  type AdminBroadcastMessage,
+} from "@/lib/admin-session-constants";
 
 interface AdminLoginClientProps {
   reason?: string;
@@ -93,6 +97,7 @@ export function AdminLoginClient({ reason }: AdminLoginClientProps) {
 
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
+        requiresOtp?: boolean;
         redirectTo?: string;
         error?: string;
       };
@@ -100,6 +105,21 @@ export function AdminLoginClient({ reason }: AdminLoginClientProps) {
       if (!res.ok || !data.ok) {
         setErrorMsg(data.error || "Invalid email or password.");
         setSubmitting(false);
+        return;
+      }
+
+      if (data.requiresOtp === false) {
+        try {
+          if (typeof BroadcastChannel !== "undefined") {
+            const channel = new BroadcastChannel(ADMIN_BROADCAST_CHANNEL);
+            const msg: AdminBroadcastMessage = { type: "SIGNED_IN" };
+            channel.postMessage(msg);
+            channel.close();
+          }
+        } catch {
+          // ignore
+        }
+        window.location.replace(data.redirectTo || "/admin");
         return;
       }
 
@@ -142,7 +162,7 @@ export function AdminLoginClient({ reason }: AdminLoginClientProps) {
             Administrator Sign In
           </h1>
           <p className="text-xs sm:text-sm text-[var(--muted)] mt-1">
-            Enter your credentials to receive a 6-digit verification code.
+            Sign in with your authorized KREVA administrator credentials.
           </p>
         </div>
 
@@ -245,7 +265,7 @@ export function AdminLoginClient({ reason }: AdminLoginClientProps) {
                 <span>Verifying credentials...</span>
               </>
             ) : (
-              <span>Continue to Verification</span>
+              <span>Sign In</span>
             )}
           </Button>
         </form>

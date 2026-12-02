@@ -29,6 +29,7 @@ import {
   deleteAdmin,
   resendAdminInvitation,
   resetAdminPassword,
+  toggleAdminOtp,
   toggleAdminStatus,
   updateAdmin,
   type AdminRecordDTO,
@@ -119,6 +120,7 @@ export function AdminManagementClient({
   const [confirmAction, setConfirmAction] = useState<ConfirmActionState>(null);
   const [confirmSubmitting, setConfirmSubmitting] = useState(false);
   const [resendingId, setResendingId] = useState<string | null>(null);
+  const [togglingOtpId, setTogglingOtpId] = useState<string | null>(null);
 
   const activeSuperAdminCount = useMemo(
     () =>
@@ -144,7 +146,31 @@ export function AdminManagementClient({
       if (roleFilter !== "ALL" && a.role !== roleFilter) return false;
       if (statusFilter !== "ALL" && a.status !== statusFilter) return false;
       if (!q) return true;
-      return (
+      const handleToggleAdminOtp = async (admin: AdminRecordDTO) => {
+    if (togglingOtpId) return;
+    setTogglingOtpId(admin.id);
+    setBanner(null);
+    try {
+      const res = await toggleAdminOtp(admin.id, !admin.otpEnabled);
+      setAdmins((prev) =>
+        prev.map((a) => (a.id === res.admin.id ? res.admin : a))
+      );
+      setBanner({
+        tone: "success",
+        text: `Email OTP is now ${res.admin.otpEnabled ? "ON" : "OFF"} for ${res.admin.email}.`,
+      });
+    } catch (err) {
+      setBanner({
+        tone: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to update OTP setting.",
+      });
+    } finally {
+      setTogglingOtpId(null);
+    }
+  };
+
+  return (
         a.name.toLowerCase().includes(q) || a.email.toLowerCase().includes(q)
       );
     });
@@ -345,6 +371,30 @@ export function AdminManagementClient({
     }
   };
 
+  const handleToggleAdminOtp = async (admin: AdminRecordDTO) => {
+    if (togglingOtpId) return;
+    setTogglingOtpId(admin.id);
+    setBanner(null);
+    try {
+      const res = await toggleAdminOtp(admin.id, !admin.otpEnabled);
+      setAdmins((prev) =>
+        prev.map((a) => (a.id === res.admin.id ? res.admin : a))
+      );
+      setBanner({
+        tone: "success",
+        text: `Email OTP is now ${res.admin.otpEnabled ? "ON" : "OFF"} for ${res.admin.email}.`,
+      });
+    } catch (err) {
+      setBanner({
+        tone: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to update OTP setting.",
+      });
+    } finally {
+      setTogglingOtpId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {banner && (
@@ -494,6 +544,7 @@ export function AdminManagementClient({
                       <th className="py-3.5 px-4">Role</th>
                       <th className="py-3.5 px-4">Status</th>
                       <th className="py-3.5 px-4">Verification</th>
+                      <th className="py-3.5 px-4">Login OTP</th>
                       <th className="py-3.5 px-4">Created By</th>
                       <th className="py-3.5 px-4">Last Login</th>
                       <th className="py-3.5 px-5 text-right">Actions</th>
@@ -504,7 +555,31 @@ export function AdminManagementClient({
                       const isSelf = admin.id === currentAdminId;
                       const protectLastSuper = isLastActiveSuperAdmin(admin);
 
-                      return (
+                      const handleToggleAdminOtp = async (admin: AdminRecordDTO) => {
+    if (togglingOtpId) return;
+    setTogglingOtpId(admin.id);
+    setBanner(null);
+    try {
+      const res = await toggleAdminOtp(admin.id, !admin.otpEnabled);
+      setAdmins((prev) =>
+        prev.map((a) => (a.id === res.admin.id ? res.admin : a))
+      );
+      setBanner({
+        tone: "success",
+        text: `Email OTP is now ${res.admin.otpEnabled ? "ON" : "OFF"} for ${res.admin.email}.`,
+      });
+    } catch (err) {
+      setBanner({
+        tone: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to update OTP setting.",
+      });
+    } finally {
+      setTogglingOtpId(null);
+    }
+  };
+
+  return (
                         <tr
                           key={admin.id}
                           className="hover:bg-[var(--surface-subtle)]/60 transition-colors"
@@ -584,6 +659,31 @@ export function AdminManagementClient({
                                 )}
                               </div>
                             )}
+                          </td>
+
+                          <td className="py-4 px-4">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={admin.otpEnabled}
+                              aria-label={`Toggle email OTP for ${admin.email}`}
+                              disabled={togglingOtpId === admin.id}
+                              onClick={() => void handleToggleAdminOtp(admin)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                                admin.otpEnabled
+                                  ? "bg-[var(--surface)] border-[var(--accent)]/40 text-[var(--accent)] hover:bg-blue-100"
+                                  : "bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200"
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  admin.otpEnabled
+                                    ? "bg-[var(--accent)]"
+                                    : "bg-slate-400"
+                                }`}
+                              />
+                              <span>{admin.otpEnabled ? "OTP On" : "OTP Off"}</span>
+                            </button>
                           </td>
 
                           <td className="py-4 px-4 text-xs text-[var(--muted)]">
@@ -689,7 +789,31 @@ export function AdminManagementClient({
                   const isSelf = admin.id === currentAdminId;
                   const protectLastSuper = isLastActiveSuperAdmin(admin);
 
-                  return (
+                  const handleToggleAdminOtp = async (admin: AdminRecordDTO) => {
+    if (togglingOtpId) return;
+    setTogglingOtpId(admin.id);
+    setBanner(null);
+    try {
+      const res = await toggleAdminOtp(admin.id, !admin.otpEnabled);
+      setAdmins((prev) =>
+        prev.map((a) => (a.id === res.admin.id ? res.admin : a))
+      );
+      setBanner({
+        tone: "success",
+        text: `Email OTP is now ${res.admin.otpEnabled ? "ON" : "OFF"} for ${res.admin.email}.`,
+      });
+    } catch (err) {
+      setBanner({
+        tone: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to update OTP setting.",
+      });
+    } finally {
+      setTogglingOtpId(null);
+    }
+  };
+
+  return (
                     <div key={admin.id} className="p-4 sm:p-5 space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
@@ -740,6 +864,18 @@ export function AdminManagementClient({
                         ) : (
                           <Badge variant="warning">Pending Verification</Badge>
                         )}
+                        <button
+                          type="button"
+                          disabled={togglingOtpId === admin.id}
+                          onClick={() => void handleToggleAdminOtp(admin)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border cursor-pointer disabled:opacity-50 ${
+                            admin.otpEnabled
+                              ? "bg-[var(--surface)] border-[var(--accent)]/40 text-[var(--accent)]"
+                              : "bg-slate-100 border-slate-200 text-slate-600"
+                          }`}
+                        >
+                          <span>{admin.otpEnabled ? "OTP: On" : "OTP: Off"}</span>
+                        </button>
                         <span className="text-[var(--subtle)]">
                           Last login: {formatDate(admin.lastLoginAt)}
                         </span>

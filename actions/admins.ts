@@ -30,6 +30,7 @@ export interface AdminRecordDTO {
   role: AdminRole;
   status: AdminStatus;
   emailVerified: boolean;
+  otpEnabled: boolean;
   createdBy: { id: string; name: string; email: string } | null;
   createdAt: string;
   updatedAt: string;
@@ -104,6 +105,7 @@ function toAdminDTO(row: {
   role: AdminRole;
   status: AdminStatus;
   emailVerified: boolean;
+  otpEnabled: boolean;
   createdBy: { id: string; name: string; email: string } | null;
   createdAt: Date;
   updatedAt: Date;
@@ -117,6 +119,7 @@ function toAdminDTO(row: {
     role: row.role,
     status: row.status,
     emailVerified: row.emailVerified,
+    otpEnabled: row.otpEnabled,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -137,6 +140,7 @@ export async function listAdmins(): Promise<AdminRecordDTO[]> {
       role: true,
       status: true,
       emailVerified: true,
+      otpEnabled: true,
       createdAt: true,
       updatedAt: true,
       lastLoginAt: true,
@@ -200,6 +204,7 @@ export async function createAdmin(input: z.input<typeof createAdminSchema>) {
         role: true,
         status: true,
         emailVerified: true,
+        otpEnabled: true,
         createdAt: true,
         updatedAt: true,
         lastLoginAt: true,
@@ -330,6 +335,7 @@ export async function updateAdmin(
       role: true,
       status: true,
       emailVerified: true,
+      otpEnabled: true,
       createdAt: true,
       updatedAt: true,
       lastLoginAt: true,
@@ -397,6 +403,7 @@ export async function toggleAdminStatus(id: string, nextStatus: AdminStatus) {
         role: true,
         status: true,
         emailVerified: true,
+        otpEnabled: true,
         createdAt: true,
         updatedAt: true,
         lastLoginAt: true,
@@ -637,4 +644,47 @@ export async function resendAdminInvitation(id: string) {
     success: true,
     message: `Invitation email sent to ${target.email}.`,
   };
+}
+
+export async function toggleAdminOtp(id: string, otpEnabled: boolean) {
+  await requireAdminAuth([AdminRole.SUPER_ADMIN], {
+    redirectOnFail: false,
+  });
+
+  const target = await prisma.admin.findUnique({ where: { id } });
+  if (!target) {
+    throw new Error("Administrator not found.");
+  }
+
+  const updated = await prisma.admin.update({
+    where: { id },
+    data: { otpEnabled: Boolean(otpEnabled) },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      profileImage: true,
+      role: true,
+      status: true,
+      emailVerified: true,
+      otpEnabled: true,
+      createdAt: true,
+      updatedAt: true,
+      lastLoginAt: true,
+      createdBy: {
+        select: { id: true, name: true, email: true },
+      },
+    },
+  });
+
+  await logAdminActivity(
+    updated.otpEnabled ? "ADMIN_OTP_ENABLED" : "ADMIN_OTP_DISABLED",
+    "Admin",
+    updated.id,
+    { targetEmail: updated.email, otpEnabled: updated.otpEnabled }
+  );
+
+  revalidatePath("/admin/admins");
+  revalidatePath("/admin/profile");
+  return { success: true, admin: toAdminDTO(updated) };
 }

@@ -36,6 +36,7 @@ export default async function AdminProfilePage() {
           role: admin.role,
           profileImage: admin.profileImage,
           emailVerified: admin.emailVerified,
+          otpEnabled: admin.otpEnabled,
           createdAtIso: admin.createdAt.toISOString(),
           lastLoginAtIso: admin.lastLoginAt
             ? admin.lastLoginAt.toISOString()
