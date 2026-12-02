@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
+import { AdminRole } from "@prisma/client";
 import { AdminAuthError, requireAdminAuth } from "@/lib/auth";
 import { generateSignedUploadParams } from "@/lib/cloudinary";
-import { Role } from "@prisma/client";
 
 export async function POST() {
   try {
-    await requireAdminAuth([Role.ADMIN, Role.EDITOR], { redirectOnFail: false });
+    await requireAdminAuth([AdminRole.SUPER_ADMIN, AdminRole.ADMIN], {
+      redirectOnFail: false,
+    });
 
     const params = generateSignedUploadParams("kreva-digital");
     return NextResponse.json(params, {

@@ -19,7 +19,7 @@ export default async function AdminDashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // Server-side guard: Enforce Clerk auth, ADMIN_EMAILS allowlist, role verification, and admin_gate cookie
+  // Server-side guard: Enforce authenticated custom session, active status, role, and DB validation
   const admin = await requireAdminAuth();
   const idleMinutes = getAdminIdleMinutes();
 
@@ -30,6 +30,7 @@ export default async function AdminDashboardLayout({
           userEmail={admin.email}
           userName={admin.name}
           userRole={admin.role}
+          userAvatarUrl={admin.profileImage}
         />
 
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-28 md:pb-12">

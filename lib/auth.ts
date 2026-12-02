@@ -1,25 +1,29 @@
-import { auth, currentUser } from "@clerk/nextjs/server";
+import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { AdminRole, AdminStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { isEmailAllowedAdmin } from "@/lib/env";
+import { getAdminIdleMinutes } from "@/lib/env";
 import {
-  ADMIN_GATE_COOKIE,
-  ADMIN_TAB_HEARTBEAT_TTL_MS,
-  ADMIN_TAB_RELOAD_GRACE_MS,
-  getAdminGateCookieOptions,
-  signAdminGateToken,
-  verifyAdminGateToken,
-} from "@/lib/admin-gate-token";
-import { Role } from "@prisma/client";
+  ADMIN_SESSION_COOKIE,
+  ADMIN_SESSION_REFRESH_INTERVAL_MS,
+  getAdminSessionCookieOptions,
+  signAdminSessionToken,
+  verifyAdminSessionToken,
+} from "@/lib/admin-session-token";
 
 export interface AuthenticatedAdmin {
   id: string;
-  clerkId: string;
+  sessionId: string;
   email: string;
-  name: string | null;
-  role: Role;
-  avatarUrl: string | null;
+  name: string;
+  role: AdminRole;
+  status: AdminStatus;
+  profileImage: string | null;
+  emailVerified: boolean;
+  createdAt: Date;
+  lastLoginAt: Date | null;
 }
 
 export class AdminAuthError extends Error {
@@ -36,8 +40,6 @@ export class AdminAuthError extends Error {
 
 /**
  * Write a security or admin activity event directly to ActivityLog.
- * Unlike logAdminActivity, this does NOT silently return when the caller is
- * unauthenticated or denied (so denied-access and logout events are always recorded).
  */
 export async function logSecurityEvent(params: {
   adminEmail: string;
@@ -61,328 +63,206 @@ export async function logSecurityEvent(params: {
   }
 }
 
-/**
- * Resolve the primary email of the current Clerk user (if signed in).
- */
-export async function getCurrentClerkEmail(): Promise<string | null> {
-  try {
-    const clerkUser = await currentUser();
-    if (!clerkUser) return null;
-    const primaryEmail =
-      clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId)
-        ?.emailAddress || clerkUser.emailAddresses[0]?.emailAddress;
-    return primaryEmail?.trim().toLowerCase() || null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Server-side verification for current admin user identity (Clerk + ADMIN_EMAILS/role).
- * Does NOT check the admin_gate session cookie by itself; use requireAdminAuth() or
- * verifyServerAdminGate() for full resource protection.
- */
-export async function getCurrentAdminUser(): Promise<AuthenticatedAdmin | null> {
-  try {
-    const { userId } = await auth();
-    if (!userId) {
-      return null;
-    }
-
-    const clerkUser = await currentUser();
-    if (!clerkUser) {
-      return null;
-    }
-
-    const primaryEmail =
-      clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId)
-        ?.emailAddress || clerkUser.emailAddresses[0]?.emailAddress;
-
-    if (!primaryEmail) {
-      return null;
-    }
-
-    // Security Check: Verify email against ADMIN_EMAILS allowlist or Clerk role
-    const isAllowed = isEmailAllowedAdmin(primaryEmail);
-    const metadataRole = clerkUser.publicMetadata?.role as string | undefined;
-
-    if (!isAllowed && metadataRole !== "admin" && metadataRole !== "editor") {
-      return null;
-    }
-
-    const determinedRole: Role =
-      metadataRole === "editor" ? Role.EDITOR : Role.ADMIN;
-
-    // Sync to local AdminUser table for activity logging and referential integrity
-    let adminRecord = null;
-    try {
-      adminRecord = await prisma.adminUser.upsert({
-        where: { clerkId: userId },
-        update: {
-          email: primaryEmail.toLowerCase(),
-          name: `${clerkUser.firstName || ""} ${clerkUser.lastName || ""}`.trim() || null,
-          avatarUrl: clerkUser.imageUrl || null,
-          role: determinedRole,
-        },
-        create: {
-          clerkId: userId,
-          email: primaryEmail.toLowerCase(),
-          name: `${clerkUser.firstName || ""} ${clerkUser.lastName || ""}`.trim() || null,
-          avatarUrl: clerkUser.imageUrl || null,
-          role: determinedRole,
-        },
-      });
-    } catch {
-      return {
-        id: userId,
-        clerkId: userId,
-        email: primaryEmail,
-        name: `${clerkUser.firstName || ""} ${clerkUser.lastName || ""}`.trim() || null,
-        role: determinedRole,
-        avatarUrl: clerkUser.imageUrl || null,
-      };
-    }
-
-    return {
-      id: adminRecord.id,
-      clerkId: adminRecord.clerkId,
-      email: adminRecord.email,
-      name: adminRecord.name,
-      role: adminRecord.role,
-      avatarUrl: adminRecord.avatarUrl,
-    };
-  } catch (err) {
-    console.error("Error verifying admin authentication:", err);
-    return null;
-  }
-}
-
-export type ServerGateCheckResult =
-  | { ok: true; gateId: string }
+type SessionResolution =
+  | { ok: true; admin: AuthenticatedAdmin }
   | { ok: false; reason: string };
 
 /**
- * Verifies the signed `admin_gate` session cookie against the PostgreSQL AdminGateSession
- * and active AdminTabSession registry (idle expiry, absolute max lifetime, revocation,
- * and last-tab-closed invalidation).
+ * Resolve and validate the current authenticated administrator session against PostgreSQL.
+ * Memoized per React render pass via React `cache()`.
  */
-export async function verifyServerAdminGate(
-  userId: string,
-  adminEmail: string
-): Promise<ServerGateCheckResult> {
-  const cookieStore = await cookies();
-  const gateCookie = cookieStore.get(ADMIN_GATE_COOKIE)?.value;
-  const result = await verifyAdminGateToken(gateCookie, userId);
+const resolveAuthenticatedAdmin = cache(async (): Promise<SessionResolution> => {
+  try {
+    const cookieStore = await cookies();
+    const rawToken = cookieStore.get(ADMIN_SESSION_COOKIE)?.value;
+    const tokenResult = await verifyAdminSessionToken(rawToken);
 
-  if (!result.valid) {
-    if (
-      result.payload?.gid &&
-      (result.reason === "idle_timeout" || result.reason === "max_lifetime")
-    ) {
-      try {
-        const updated = await prisma.adminGateSession.updateMany({
-          where: { id: result.payload.gid, revokedAt: null },
-          data: {
-            revokedAt: new Date(),
-            revokeReason: result.reason.toUpperCase(),
-          },
-        });
-        if (updated.count > 0) {
-          await logSecurityEvent({
-            adminEmail,
-            action: "ADMIN_IDLE_TIMEOUT",
-            entityId: result.payload.gid,
-            details: { reason: result.reason },
+    if (!tokenResult.valid) {
+      if (tokenResult.payload?.sid && (tokenResult.reason === "idle_timeout" || tokenResult.reason === "expired")) {
+        try {
+          await prisma.adminSession.updateMany({
+            where: { id: tokenResult.payload.sid, revokedAt: null },
+            data: {
+              revokedAt: new Date(),
+              revokeReason: tokenResult.reason.toUpperCase(),
+            },
           });
+        } catch {
+          // Best-effort revocation
         }
-      } catch (err) {
-        console.error("Failed updating expired gate session:", err);
       }
+      return {
+        ok: false,
+        reason:
+          tokenResult.reason === "idle_timeout"
+            ? "idle_timeout"
+            : tokenResult.reason === "expired"
+              ? "session_expired"
+              : "auth_required",
+      };
     }
-    try {
-      cookieStore.delete(ADMIN_GATE_COOKIE);
-    } catch {
-      // Read-only cookie store in RSC render; proxy clears on redirect
-    }
-    return {
-      ok: false,
-      reason:
-        result.reason === "idle_timeout" || result.reason === "max_lifetime"
-          ? result.reason
-          : "session_required",
-    };
-  }
 
-  const now = Date.now();
-  const gate = await prisma.adminGateSession.findUnique({
-    where: { id: result.payload.gid },
-    include: {
-      tabs: {
-        where: { closedAt: null },
+    const session = await prisma.adminSession.findUnique({
+      where: { id: tokenResult.payload.sid },
+      include: {
+        admin: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            status: true,
+            profileImage: true,
+            emailVerified: true,
+            createdAt: true,
+            lastLoginAt: true,
+          },
+        },
       },
-    },
-  });
+    });
 
-  if (!gate || gate.userId !== userId) {
-    return { ok: false, reason: "session_required" };
-  }
+    if (!session || session.adminId !== tokenResult.payload.aid) {
+      return { ok: false, reason: "session_expired" };
+    }
 
-  if (gate.revokedAt) {
-    return {
-      ok: false,
-      reason:
-        gate.revokeReason === "IDLE_TIMEOUT"
+    if (session.revokedAt) {
+      const reason =
+        session.revokeReason === "IDLE_TIMEOUT"
           ? "idle_timeout"
-          : gate.revokeReason === "ALL_TABS_CLOSED"
-            ? "tab_closed"
-            : "signed_out",
-    };
-  }
-
-  if (gate.expiresAt.getTime() <= now) {
-    await prisma.adminGateSession.update({
-      where: { id: gate.id },
-      data: { revokedAt: new Date(), revokeReason: "MAX_LIFETIME" },
-    });
-    await logSecurityEvent({
-      adminEmail,
-      action: "ADMIN_IDLE_TIMEOUT",
-      entityId: gate.id,
-      details: { reason: "max_lifetime" },
-    });
-    return { ok: false, reason: "max_lifetime" };
-  }
-
-  // Enforce server-side active tab liveness if tabs were registered on this gate
-  if (gate.tabs.length > 0) {
-    const expiredClosingTabIds: string[] = [];
-    let hasLiveTab = false;
-
-    for (const tab of gate.tabs) {
-      const closingExpired =
-        tab.closingAt !== null &&
-        now - tab.closingAt.getTime() > ADMIN_TAB_RELOAD_GRACE_MS;
-      const heartbeatExpired =
-        now - tab.lastSeenAt.getTime() > ADMIN_TAB_HEARTBEAT_TTL_MS &&
-        now - gate.issuedAt.getTime() > ADMIN_TAB_HEARTBEAT_TTL_MS;
-
-      if (closingExpired) {
-        expiredClosingTabIds.push(tab.id);
-      } else if (!heartbeatExpired) {
-        hasLiveTab = true;
-      }
+          : session.revokeReason === "ACCOUNT_DISABLED"
+            ? "account_disabled"
+            : "signed_out";
+      return { ok: false, reason };
     }
 
-    if (expiredClosingTabIds.length > 0) {
-      await prisma.adminTabSession.updateMany({
-        where: { id: { in: expiredClosingTabIds } },
-        data: { closedAt: new Date() },
+    const now = Date.now();
+    if (session.expiresAt.getTime() <= now) {
+      await prisma.adminSession.updateMany({
+        where: { id: session.id, revokedAt: null },
+        data: { revokedAt: new Date(now), revokeReason: "EXPIRED" },
       });
+      return { ok: false, reason: "session_expired" };
     }
 
-    if (!hasLiveTab) {
-      await prisma.adminGateSession.update({
-        where: { id: gate.id },
-        data: { revokedAt: new Date(), revokeReason: "ALL_TABS_CLOSED" },
+    // Standard (non-rememberMe) sessions enforce server-side idle timeout
+    const idleMs = getAdminIdleMinutes() * 60 * 1000;
+    if (!session.rememberMe && now - session.lastActiveAt.getTime() > idleMs) {
+      await prisma.adminSession.updateMany({
+        where: { id: session.id, revokedAt: null },
+        data: { revokedAt: new Date(now), revokeReason: "IDLE_TIMEOUT" },
       });
       await logSecurityEvent({
-        adminEmail,
-        action: "ADMIN_LOGOUT",
-        entityId: gate.id,
-        details: { trigger: "all_tabs_closed_or_heartbeat_ttl" },
+        adminEmail: session.admin.email,
+        action: "ADMIN_IDLE_TIMEOUT",
+        entityId: session.id,
       });
+      return { ok: false, reason: "idle_timeout" };
+    }
+
+    // Disabled or unverified admins must immediately lose access
+    if (session.admin.status !== AdminStatus.ACTIVE) {
+      await prisma.adminSession.updateMany({
+        where: { adminId: session.admin.id, revokedAt: null },
+        data: { revokedAt: new Date(now), revokeReason: "ACCOUNT_DISABLED" },
+      });
+      return { ok: false, reason: "account_disabled" };
+    }
+
+    if (!session.admin.emailVerified) {
+      return { ok: false, reason: "email_unverified" };
+    }
+
+    // Throttled sliding activity refresh
+    if (now - session.lastActiveAt.getTime() >= ADMIN_SESSION_REFRESH_INTERVAL_MS) {
+      await prisma.adminSession
+        .update({
+          where: { id: session.id },
+          data: { lastActiveAt: new Date(now) },
+        })
+        .catch(() => null);
+
       try {
-        cookieStore.delete(ADMIN_GATE_COOKIE);
+        const refreshed = await signAdminSessionToken({
+          ...tokenResult.payload,
+          role: session.admin.role,
+          lastActive: now,
+        });
+        cookieStore.set(
+          ADMIN_SESSION_COOKIE,
+          refreshed,
+          getAdminSessionCookieOptions(session.rememberMe, session.expiresAt)
+        );
       } catch {
-        // Read-only in RSC
+        // Read-only cookie store in RSC; proxy handles navigation refreshes
       }
-      return { ok: false, reason: "tab_closed" };
     }
-  }
 
-  // Throttled sliding expiry update in DB & cookie (once per minute)
-  if (result.needsRefresh) {
-    await prisma.adminGateSession.update({
-      where: { id: gate.id },
-      data: { lastActiveAt: new Date(now) },
-    });
-    try {
-      const refreshedToken = await signAdminGateToken({
-        ...result.payload,
-        lastActive: now,
-      });
-      cookieStore.set(ADMIN_GATE_COOKIE, refreshedToken, getAdminGateCookieOptions());
-    } catch {
-      // Proxy handles cookie refresh on SSR navigation requests
-    }
+    return {
+      ok: true,
+      admin: {
+        id: session.admin.id,
+        sessionId: session.id,
+        email: session.admin.email,
+        name: session.admin.name,
+        role: session.admin.role,
+        status: session.admin.status,
+        profileImage: session.admin.profileImage,
+        emailVerified: session.admin.emailVerified,
+        createdAt: session.admin.createdAt,
+        lastLoginAt: session.admin.lastLoginAt,
+      },
+    };
+  } catch (err) {
+    console.error("Error verifying admin session:", err);
+    return { ok: false, reason: "auth_required" };
   }
+});
 
-  return { ok: true, gateId: gate.id };
+/**
+ * Returns the currently authenticated active administrator or null.
+ */
+export async function getCurrentAdminUser(): Promise<AuthenticatedAdmin | null> {
+  const res = await resolveAuthenticatedAdmin();
+  return res.ok ? res.admin : null;
 }
 
 /**
- * Resource-based server authorization guard enforcing:
- * 1) Active Clerk session
- * 2) Verified email in ADMIN_EMAILS or allowed role
- * 3) Valid, non-revoked, non-idle `admin_gate` session cookie
+ * Server-side authorization guard enforcing:
+ * 1) Valid, non-revoked, non-expired signed HTTP-only session cookie + DB session
+ * 2) ACTIVE status & verified email
+ * 3) Required AdminRole (SUPER_ADMIN / ADMIN)
  */
 export async function requireAdminAuth(
-  requiredRoles: Role[] = [Role.ADMIN, Role.EDITOR],
+  requiredRoles: AdminRole[] = [AdminRole.SUPER_ADMIN, AdminRole.ADMIN],
   options: { redirectOnFail?: boolean } = { redirectOnFail: true }
 ): Promise<AuthenticatedAdmin> {
-  const { userId } = await auth();
-  if (!userId) {
+  const result = await resolveAuthenticatedAdmin();
+
+  if (!result.ok) {
     if (options.redirectOnFail === false) {
-      throw new AdminAuthError("Authentication required", 401, "auth_required");
+      throw new AdminAuthError("Authentication required", 401, result.reason);
     }
-    redirect("/admin/login?reason=auth_required");
+    redirect(`/admin/login?reason=${encodeURIComponent(result.reason)}`);
   }
 
-  const user = await getCurrentAdminUser();
-  if (!user) {
-    const clerkEmail = (await getCurrentClerkEmail()) || `clerk:${userId}`;
+  if (!requiredRoles.includes(result.admin.role)) {
     await logSecurityEvent({
-      adminEmail: clerkEmail,
+      adminEmail: result.admin.email,
       action: "ADMIN_DENIED_ACCESS",
-      entityId: userId,
-      details: { reason: "not_in_admin_allowlist" },
+      entityId: result.admin.id,
+      details: { reason: "insufficient_role", role: result.admin.role },
     });
     if (options.redirectOnFail === false) {
-      throw new AdminAuthError("Forbidden: not an allowlisted admin", 403, "denied");
+      throw new AdminAuthError("Forbidden: insufficient permissions", 403, "insufficient_role");
     }
     redirect("/admin/access-denied");
   }
 
-  if (!requiredRoles.includes(user.role)) {
-    await logSecurityEvent({
-      adminEmail: user.email,
-      action: "ADMIN_DENIED_ACCESS",
-      entityId: user.id,
-      details: { reason: "insufficient_role", role: user.role },
-    });
-    if (options.redirectOnFail === false) {
-      throw new AdminAuthError("Forbidden: insufficient role", 403, "insufficient_role");
-    }
-    redirect("/admin/access-denied");
-  }
-
-  const gateCheck = await verifyServerAdminGate(userId, user.email);
-  if (!gateCheck.ok) {
-    if (options.redirectOnFail === false) {
-      throw new AdminAuthError(
-        `Admin gate rejected: ${gateCheck.reason}`,
-        401,
-        gateCheck.reason
-      );
-    }
-    redirect(`/admin/login?reason=${encodeURIComponent(gateCheck.reason)}`);
-  }
-
-  return user;
+  return result.admin;
 }
 
 /**
- * Record an entry in the administrative activity audit log
+ * Record an entry in the administrative activity audit log.
  */
 export async function logAdminActivity(
   action: string,

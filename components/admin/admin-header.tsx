@@ -3,12 +3,11 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { UserButton, useClerk } from "@clerk/nextjs";
 import { KrevaLogo } from "@/components/brand/kreva-logo";
+import { AdminAvatar } from "@/components/admin/admin-avatar";
 import { cn } from "@/lib/utils";
 import {
   ADMIN_BROADCAST_CHANNEL,
-  ADMIN_TAB_TOKEN_STORAGE_KEY,
   type AdminBroadcastMessage,
 } from "@/lib/admin-session-constants";
 import {
@@ -31,12 +30,15 @@ import {
   Shield,
   LogOut,
   ShieldOff,
+  UserCog,
+  UserCheck,
 } from "lucide-react";
 
 interface AdminHeaderProps {
   userEmail?: string;
   userName?: string | null;
   userRole?: string;
+  userAvatarUrl?: string | null;
 }
 
 const PRIMARY_NAV = [
@@ -74,9 +76,9 @@ export function AdminHeader({
   userEmail,
   userName,
   userRole = "ADMIN",
+  userAvatarUrl,
 }: AdminHeaderProps) {
   const pathname = usePathname();
-  const { signOut } = useClerk();
   const prevPathnameRef = useRef(pathname);
   const [moreOpen, setMoreOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -85,12 +87,13 @@ export function AdminHeader({
   const moreRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
 
+  const isSuperAdmin = userRole === "SUPER_ADMIN";
+
   const handleSignOut = async (allDevices = false) => {
     if (signingOut) return;
     setSigningOut(true);
 
     try {
-      sessionStorage.removeItem(ADMIN_TAB_TOKEN_STORAGE_KEY);
       if (typeof BroadcastChannel !== "undefined") {
         const channel = new BroadcastChannel(ADMIN_BROADCAST_CHANNEL);
         const msg: AdminBroadcastMessage = {
@@ -101,7 +104,7 @@ export function AdminHeader({
         channel.close();
       }
     } catch {
-      // Ignore storage / broadcast errors
+      // Ignore broadcast errors
     }
 
     await fetch("/api/admin/session/logout", {
@@ -111,7 +114,6 @@ export function AdminHeader({
       body: JSON.stringify({ reason: "manual", allDevices }),
     }).catch(() => null);
 
-    await signOut().catch(() => null);
     window.location.replace("/admin/login?reason=signed_out");
   };
 
@@ -202,6 +204,23 @@ export function AdminHeader({
               );
             })}
 
+            {isSuperAdmin && (
+              <Link
+                href="/admin/admins"
+                className={cn(
+                  "relative px-3 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap",
+                  isRouteActive("/admin/admins")
+                    ? "text-white font-semibold bg-white/10"
+                    : "text-blue-100/80 hover:text-white hover:bg-white/5"
+                )}
+              >
+                Admins
+                {isRouteActive("/admin/admins") && (
+                  <span className="absolute left-3 right-3 -bottom-[11px] h-[2px] bg-[#60A5FA] rounded-full" />
+                )}
+              </Link>
+            )}
+
             {/* More Dropdown */}
             <div ref={moreRef} className="relative">
               <button
@@ -270,43 +289,34 @@ export function AdminHeader({
             </div>
           </nav>
 
-          {/* Right: User Identity, Clerk UserButton & Mobile Hamburger */}
+          {/* Right: Admin Avatar, Identity & Account Menu + Mobile Hamburger */}
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-            <div className="hidden xl:flex flex-col text-right mr-1">
-              <span className="text-xs font-semibold text-white leading-tight truncate max-w-[160px]">
-                {userName || userEmail || "Administrator"}
-              </span>
-              <span className="text-[11px] font-medium text-blue-200/80 uppercase tracking-wider">
-                {userRole}
-              </span>
-            </div>
-
-            <div className="p-0.5 rounded-full bg-white/10 ring-1 ring-white/20 flex items-center justify-center">
-              <UserButton
-                appearance={{
-                  elements: {
-                    userButtonAvatarBox: "w-8 h-8 rounded-full",
-                    userButtonTrigger: "focus:shadow-none",
-                  },
-                }}
-              />
-            </div>
-
-            {/* Desktop Session Security & Sign-out Menu */}
-            <div ref={accountRef} className="relative hidden sm:block">
+            <div ref={accountRef} className="relative">
               <button
                 type="button"
                 onClick={() => setAccountOpen((prev) => !prev)}
                 aria-expanded={accountOpen}
                 aria-haspopup="menu"
-                aria-label="Session security and sign out options"
-                className="min-w-[44px] min-h-[40px] px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-white/20 text-xs font-medium text-blue-100 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Administrator account menu"
+                className="flex items-center gap-2.5 rounded-full sm:rounded-xl p-1 sm:px-2.5 sm:py-1.5 bg-white/10 hover:bg-white/15 ring-1 ring-white/20 transition-colors cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Session</span>
+                <AdminAvatar
+                  name={userName}
+                  email={userEmail}
+                  src={userAvatarUrl}
+                  size="sm"
+                />
+                <div className="hidden md:flex flex-col text-left leading-tight">
+                  <span className="text-xs font-semibold text-white truncate max-w-[140px]">
+                    {userName || userEmail || "Administrator"}
+                  </span>
+                  <span className="text-[10px] font-medium text-blue-200/80 uppercase tracking-wider">
+                    {userRole}
+                  </span>
+                </div>
                 <ChevronDown
                   className={cn(
-                    "w-3.5 h-3.5 transition-transform",
+                    "hidden sm:block w-3.5 h-3.5 text-blue-100 transition-transform",
                     accountOpen && "rotate-180"
                   )}
                 />
@@ -315,16 +325,56 @@ export function AdminHeader({
               {accountOpen && (
                 <div
                   role="menu"
-                  className="absolute right-0 mt-2 w-60 rounded-xl bg-white text-[var(--navy)] border border-[var(--border)] shadow-xl py-1.5 z-50"
+                  className="absolute right-0 mt-2 w-64 rounded-xl bg-white text-[var(--navy)] border border-[var(--border)] shadow-xl py-1.5 z-50"
                 >
-                  <div className="px-4 py-2 border-b border-[var(--border)]">
-                    <p className="text-xs font-semibold text-[var(--navy)] truncate">
-                      {userEmail || "Administrator"}
-                    </p>
-                    <p className="text-[11px] text-[var(--subtle)]">
-                      Active gated session
-                    </p>
+                  <div className="px-4 py-2.5 border-b border-[var(--border)] flex items-center gap-2.5">
+                    <AdminAvatar
+                      name={userName}
+                      email={userEmail}
+                      src={userAvatarUrl}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[var(--navy)] truncate">
+                        {userName || "Administrator"}
+                      </p>
+                      <p className="text-[11px] text-[var(--subtle)] truncate">
+                        {userEmail}
+                      </p>
+                    </div>
                   </div>
+
+                  <Link
+                    href="/admin/profile"
+                    role="menuitem"
+                    className={cn(
+                      "flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium transition-colors",
+                      isRouteActive("/admin/profile")
+                        ? "bg-[var(--surface)] text-[var(--accent)] font-semibold"
+                        : "text-[var(--navy)] hover:bg-[var(--surface-subtle)]"
+                    )}
+                  >
+                    <UserCog className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                    <span>Profile &amp; Security</span>
+                  </Link>
+
+                  {isSuperAdmin && (
+                    <Link
+                      href="/admin/admins"
+                      role="menuitem"
+                      className={cn(
+                        "flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium transition-colors",
+                        isRouteActive("/admin/admins")
+                          ? "bg-[var(--surface)] text-[var(--accent)] font-semibold"
+                          : "text-[var(--navy)] hover:bg-[var(--surface-subtle)]"
+                      )}
+                    >
+                      <UserCheck className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                      <span>Manage Administrators</span>
+                    </Link>
+                  )}
+
+                  <div className="my-1 border-t border-[var(--border)]" />
 
                   <button
                     type="button"
@@ -408,13 +458,51 @@ export function AdminHeader({
                 </Link>
               );
             })}
+
+            {isSuperAdmin && (
+              <Link
+                href="/admin/admins"
+                onClick={() => setDrawerOpen(false)}
+                className={cn(
+                  "min-h-[48px] px-4 rounded-xl flex items-center gap-3 text-base font-medium transition-colors",
+                  isRouteActive("/admin/admins")
+                    ? "bg-[var(--accent)] text-white font-semibold shadow-sm"
+                    : "text-blue-100/85 hover:bg-white/10 hover:text-white"
+                )}
+              >
+                <UserCheck className="w-5 h-5 shrink-0" />
+                <span>Administrators</span>
+              </Link>
+            )}
+
+            <Link
+              href="/admin/profile"
+              onClick={() => setDrawerOpen(false)}
+              className={cn(
+                "min-h-[48px] px-4 rounded-xl flex items-center gap-3 text-base font-medium transition-colors",
+                isRouteActive("/admin/profile")
+                  ? "bg-[var(--accent)] text-white font-semibold shadow-sm"
+                  : "text-blue-100/85 hover:bg-white/10 hover:text-white"
+              )}
+            >
+              <UserCog className="w-5 h-5 shrink-0" />
+              <span>Profile &amp; Security</span>
+            </Link>
           </nav>
 
           {/* Drawer Bottom Meta */}
           <div className="px-4 sm:px-6 py-4 border-t border-white/10 space-y-3 pb-[calc(1rem+env(safe-area-inset-bottom))] shrink-0">
-            <div className="flex items-center justify-between text-xs text-blue-200/80">
-              <span className="truncate">{userEmail}</span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 text-white font-semibold uppercase">
+            <div className="flex items-center justify-between gap-2 text-xs text-blue-200/80">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <AdminAvatar
+                  name={userName}
+                  email={userEmail}
+                  src={userAvatarUrl}
+                  size="sm"
+                />
+                <span className="truncate">{userName || userEmail}</span>
+              </div>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 text-white font-semibold uppercase shrink-0">
                 <Shield className="w-3 h-3" />
                 {userRole}
               </span>

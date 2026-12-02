@@ -1,19 +1,18 @@
-
-import { NextResponse } from "next/server";
-import { clerkMiddleware } from "@clerk/nextjs/server";
+import { NextRequest, NextResponse } from "next/server";
 import {
-  ADMIN_GATE_COOKIE,
-  ADMIN_NAV_PASS_COOKIE,
-  getAdminGateCookieOptions,
-  signAdminGateToken,
-  verifyAdminGateToken,
-  verifyAdminNavPass,
-} from "@/lib/admin-gate-token";
+  ADMIN_OTP_PENDING_COOKIE,
+  ADMIN_SESSION_COOKIE,
+  getAdminSessionCookieOptions,
+  signAdminSessionToken,
+  verifyAdminSessionToken,
+  verifyOtpPendingToken,
+} from "@/lib/admin-session-token";
 
-const ADMIN_PUBLIC_PORTAL_PATHS = new Set([
+const PUBLIC_ADMIN_AUTH_PATHS = new Set([
   "/admin/login",
-  "/admin/login/complete",
-  "/admin/verify",
+  "/admin/forgot-password",
+  "/admin/reset-password",
+  "/admin/setup-password",
   "/admin/access-denied",
 ]);
 
@@ -28,6 +27,8 @@ function applyAdminSecurityHeaders(
   res.headers.set("Pragma", "no-cache");
   res.headers.set("Expires", "0");
   res.headers.set("X-Robots-Tag", "noindex, nofollow");
+  res.headers.set("X-Frame-Options", "DENY");
+  res.headers.set("X-Content-Type-Options", "nosniff");
 
   if (clearCache) {
     res.headers.set("Clear-Site-Data", '"cache"');
@@ -41,13 +42,12 @@ function redirectToAdminLogin(
   reason: string
 ): NextResponse {
   const loginUrl = new URL("/admin/login", reqUrl);
-  loginUrl.searchParams.set("reason", reason);
+  if (reason) {
+    loginUrl.searchParams.set("reason", reason);
+  }
 
   const res = NextResponse.redirect(loginUrl);
-
-  res.cookies.delete({ name: ADMIN_GATE_COOKIE, path: "/" });
-  res.cookies.delete({ name: ADMIN_NAV_PASS_COOKIE, path: "/admin" });
-
+  res.cookies.delete({ name: ADMIN_SESSION_COOKIE, path: "/" });
   return applyAdminSecurityHeaders(res, true);
 }
 
@@ -55,165 +55,101 @@ function redirectToAdminLogin(
  * Next.js 16 Proxy Convention
  *
  * Handles:
- * - Clerk authentication
- * - Clerk Frontend API Proxy
- * - Admin session cookie validation
- * - Sliding session expiry
- * - Per-tab verification redirects
- * - Admin security headers
+ * - Optimistic cookie verification for /admin routes
+ * - Pending-OTP gate on /admin/verify-otp
+ * - Optimistic SUPER_ADMIN role gate on /admin/admins
+ * - Sliding session refresh
+ * - Admin security & no-cache headers
  */
+export async function proxy(req: NextRequest) {
+  const { pathname } = req.nextUrl;
 
-const proxyHandler = clerkMiddleware(
-  async (auth, req) => {
-    const { pathname, search } = req.nextUrl;
-
-    // 1. Apply no-store & noindex headers to admin APIs
-    if (
-      pathname.startsWith("/api/admin") ||
-      pathname === "/api/upload"
-    ) {
-      const res = NextResponse.next();
-      return applyAdminSecurityHeaders(res, false);
-    }
-
-    // 2. Enforce strict gate on /admin routes
-    if (pathname === "/admin" || pathname.startsWith("/admin/")) {
-
-      // Allow public admin portal routes
-      if (ADMIN_PUBLIC_PORTAL_PATHS.has(pathname)) {
-        return applyAdminSecurityHeaders(
-          NextResponse.next(),
-          false
-        );
-      }
-
-      // Require active Clerk session
-      const { userId } = await auth();
-
-      if (!userId) {
-        return redirectToAdminLogin(req.url, "auth_required");
-      }
-
-      // Validate signed admin gate session cookie
-      const gateCookie = req.cookies.get(ADMIN_GATE_COOKIE)?.value;
-
-      const gateResult = await verifyAdminGateToken(
-        gateCookie,
-        userId
-      );
-
-      if (!gateResult.valid) {
-        const reason =
-          gateResult.reason === "idle_timeout" ||
-            gateResult.reason === "max_lifetime"
-            ? gateResult.reason
-            : "session_required";
-
-        return redirectToAdminLogin(req.url, reason);
-      }
-
-      // Detect Next.js client transitions and document navigation
-      const isNextAction = req.headers.has("next-action");
-
-      const isRsc =
-        req.headers.get("rsc") === "1" ||
-        req.headers.has("next-router-state-tree");
-
-      const isPrefetch =
-        req.headers.has("next-router-prefetch") ||
-        req.headers.get("purpose") === "prefetch" ||
-        (req.headers.get("sec-purpose") || "").includes("prefetch");
-
-      const isDocumentGet =
-        req.method === "GET" &&
-        !isRsc &&
-        !isPrefetch &&
-        !isNextAction;
-
-      // Require one-time navigation verification
-      if (isDocumentGet) {
-        const navPass = req.cookies.get(
-          ADMIN_NAV_PASS_COOKIE
-        )?.value;
-
-        const passValid = await verifyAdminNavPass(
-          navPass,
-          gateResult.payload.gid,
-          userId
-        );
-
-        if (!passValid) {
-          const verifyUrl = new URL(
-            "/admin/verify",
-            req.url
-          );
-
-          verifyUrl.searchParams.set(
-            "next",
-            `${pathname}${search}`
-          );
-
-          const redirectRes = NextResponse.redirect(verifyUrl);
-
-          return applyAdminSecurityHeaders(
-            redirectRes,
-            false
-          );
-        }
-      }
-
-      const res = NextResponse.next();
-
-      applyAdminSecurityHeaders(res, false);
-
-      // Consume one-time document pass
-      if (isDocumentGet) {
-        res.cookies.delete({
-          name: ADMIN_NAV_PASS_COOKIE,
-          path: "/admin",
-        });
-      }
-
-      // Refresh sliding idle expiry
-      if (gateResult.needsRefresh) {
-        const refreshedToken = await signAdminGateToken({
-          ...gateResult.payload,
-          lastActive: Date.now(),
-        });
-
-        res.cookies.set(
-          ADMIN_GATE_COOKIE,
-          refreshedToken,
-          getAdminGateCookieOptions()
-        );
-      }
-
-      return res;
-    }
-
-    return NextResponse.next();
-  },
-  {
-    // Enable Clerk Frontend API Proxy
-    frontendApiProxy: {
-      enabled: true,
-    },
+  // 1. Apply security headers to admin APIs and upload endpoint
+  if (
+    pathname.startsWith("/api/admin") ||
+    pathname === "/api/upload"
+  ) {
+    return applyAdminSecurityHeaders(NextResponse.next(), false);
   }
-);
 
-export default proxyHandler;
+  // 2. Enforce route protection on /admin and /admin/*
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+    // Allow public auth routes
+    if (PUBLIC_ADMIN_AUTH_PATHS.has(pathname)) {
+      return applyAdminSecurityHeaders(NextResponse.next(), false);
+    }
 
-export const proxy = proxyHandler;
+    // /admin/verify-otp is ONLY accessible during an active pending OTP challenge
+    if (pathname === "/admin/verify-otp") {
+      const pendingCookie = req.cookies.get(ADMIN_OTP_PENDING_COOKIE)?.value;
+      const pendingPayload = await verifyOtpPendingToken(pendingCookie);
+      if (!pendingPayload) {
+        const loginUrl = new URL("/admin/login", req.url);
+        loginUrl.searchParams.set("reason", "otp_required");
+        const res = NextResponse.redirect(loginUrl);
+        res.cookies.delete({ name: ADMIN_OTP_PENDING_COOKIE, path: "/" });
+        return applyAdminSecurityHeaders(res, false);
+      }
+      return applyAdminSecurityHeaders(NextResponse.next(), false);
+    }
+
+    // All other /admin/* routes require a valid signed session cookie
+    const sessionCookie = req.cookies.get(ADMIN_SESSION_COOKIE)?.value;
+    const sessionResult = await verifyAdminSessionToken(sessionCookie);
+
+    if (!sessionResult.valid) {
+      const reason =
+        sessionResult.reason === "idle_timeout" ||
+        sessionResult.reason === "expired"
+          ? sessionResult.reason === "expired"
+            ? "session_expired"
+            : "idle_timeout"
+          : "auth_required";
+
+      return redirectToAdminLogin(req.url, reason);
+    }
+
+    // Optimistic SUPER_ADMIN gate for /admin/admins (server page & actions also verify DB role)
+    if (
+      (pathname === "/admin/admins" || pathname.startsWith("/admin/admins/")) &&
+      sessionResult.payload.role !== "SUPER_ADMIN"
+    ) {
+      return applyAdminSecurityHeaders(
+        NextResponse.redirect(new URL("/admin/access-denied", req.url)),
+        false
+      );
+    }
+
+    const res = NextResponse.next();
+    applyAdminSecurityHeaders(res, false);
+
+    // Refresh sliding activity timestamp in cookie
+    if (sessionResult.needsRefresh) {
+      const refreshedToken = await signAdminSessionToken({
+        ...sessionResult.payload,
+        lastActive: Date.now(),
+      });
+      res.cookies.set(
+        ADMIN_SESSION_COOKIE,
+        refreshedToken,
+        getAdminSessionCookieOptions(
+          sessionResult.payload.rememberMe,
+          new Date(sessionResult.payload.exp)
+        )
+      );
+    }
+
+    return res;
+  }
+
+  return NextResponse.next();
+}
+
+export default proxy;
 
 export const config = {
   matcher: [
-    // Clerk Frontend API Proxy
-    "/__clerk/(.*)",
-
-    // Skip Next.js internals and static files
     "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
-
-    // Always run for API routes
     "/(api|trpc)(.*)",
   ],
 };

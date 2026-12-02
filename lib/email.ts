@@ -32,8 +32,11 @@ export interface EnquiryEmailsResult {
 
 const PLACEHOLDER_VALUES = new Set([
   "your_gmail_address@gmail.com",
+  "your-email@gmail.com",
   "your_16_character_app_password",
+  "your-gmail-app-password",
   "your_receiving_email@gmail.com",
+  "your-receiving-email@gmail.com",
 ]);
 
 function escapeHtml(value: string): string {
@@ -50,9 +53,27 @@ function getSafeDisplayValue(value?: string | null, fallback = "Not specified"):
   return trimmed ? escapeHtml(trimmed) : fallback;
 }
 
-function resolveGmailConfig() {
-  const user = process.env.GMAIL_USER?.trim() || "";
-  const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, "") || "";
+function resolveSmtpConfig() {
+  const host = process.env.SMTP_HOST?.trim() || "smtp.gmail.com";
+  const rawPort = Number(process.env.SMTP_PORT || "587");
+  const port = Number.isFinite(rawPort) && rawPort > 0 ? rawPort : 587;
+  const secureEnv = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const secure = secureEnv ? secureEnv === "true" : port === 465;
+
+  const user =
+    process.env.SMTP_USER?.trim() || process.env.GMAIL_USER?.trim() || "";
+  const pass = (
+    process.env.SMTP_PASS ||
+    process.env.GMAIL_APP_PASSWORD ||
+    ""
+  ).replace(/\s+/g, "");
+
+  const rawFrom = process.env.SMTP_FROM?.trim();
+  const from =
+    rawFrom && !rawFrom.includes("your-email@gmail.com")
+      ? rawFrom
+      : `"${SITE_CONFIG.name} Admin" <${user}>`;
+
   const notificationTo =
     process.env.ENQUIRY_NOTIFICATION_EMAIL?.trim() || user;
 
@@ -66,8 +87,12 @@ function resolveGmailConfig() {
   }
 
   return {
+    host,
+    port,
+    secure,
     user,
     pass,
+    from,
     notificationTo:
       notificationTo && !PLACEHOLDER_VALUES.has(notificationTo.toLowerCase())
         ? notificationTo
@@ -78,18 +103,18 @@ function resolveGmailConfig() {
 let cachedTransporter: Transporter<SMTPTransport.SentMessageInfo> | null = null;
 let cachedCredentialKey = "";
 
-function getGmailTransporter() {
-  const cfg = resolveGmailConfig();
+function getSmtpTransporter() {
+  const cfg = resolveSmtpConfig();
   if (!cfg) {
     return null;
   }
 
-  const key = `${cfg.user}:${cfg.pass.length}`;
+  const key = `${cfg.host}:${cfg.port}:${cfg.secure}:${cfg.user}:${cfg.pass.length}`;
   if (!cachedTransporter || cachedCredentialKey !== key) {
     cachedTransporter = nodemailer.createTransport({
-      host: "smtp.gmail.com",
-      port: 465,
-      secure: true,
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
       auth: {
         user: cfg.user,
         pass: cfg.pass,
@@ -252,13 +277,209 @@ function buildClientConfirmationHtml(data: EnquiryEmailData): string {
   `;
 }
 
+function buildAdminEmailWrapper(title: string, subtitle: string, bodyHtml: string): string {
+  return `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Plus Jakarta Sans', 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 28px 24px; color: #0B1B4D; background: #FFFFFF; border: 1px solid #dbeafe; border-radius: 14px;">
+      <div style="border-bottom: 2px solid #0E4FCA; padding-bottom: 16px; margin-bottom: 24px;">
+        <p style="margin: 0 0 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #0E4FCA;">
+          ${escapeHtml(SITE_CONFIG.name)} &bull; Admin Security
+        </p>
+        <h1 style="margin: 0; font-size: 20px; font-weight: 700; color: #0B1B4D;">${escapeHtml(title)}</h1>
+        <p style="margin: 4px 0 0; font-size: 13px; color: #475569;">${escapeHtml(subtitle)}</p>
+      </div>
+      ${bodyHtml}
+      <p style="margin-top: 28px; padding-top: 14px; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748B; line-height: 1.5;">
+        This is an automated security notification from ${escapeHtml(SITE_CONFIG.name)}. Never share verification codes or password reset links with anyone.
+      </p>
+    </div>
+  `;
+}
+
+export async function sendAdminOtpEmail(params: {
+  to: string;
+  name: string;
+  otp: string;
+  expiresMinutes?: number;
+}): Promise<EmailSendResult> {
+  const client = getSmtpTransporter();
+  if (!client) {
+    console.error("SMTP credentials are not configured for admin OTP.");
+    return {
+      success: false,
+      error: "Email service is not configured. Contact your system administrator.",
+    };
+  }
+
+  const expiresMinutes = params.expiresMinutes ?? 5;
+  const safeName = escapeHtml(params.name.trim() || "Administrator");
+  const safeOtp = escapeHtml(params.otp);
+
+  const html = buildAdminEmailWrapper(
+    "Administrator Sign-In Verification",
+    "Use this one-time code to complete your login",
+    `
+      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">
+        Hello ${safeName},
+      </p>
+      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 20px;">
+        Enter the following 6-digit verification code on the ${escapeHtml(SITE_CONFIG.name)} admin verification screen. This code expires in <strong>${expiresMinutes} minutes</strong> and can only be used once.
+      </p>
+      <div style="background: #EEF4FF; border: 1px solid #bfdbfe; border-radius: 12px; padding: 20px; text-align: center; margin-bottom: 20px;">
+        <span style="display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 800; letter-spacing: 0.28em; color: #0B1B4D;">
+          ${safeOtp}
+        </span>
+      </div>
+      <p style="font-size: 13px; color: #64748B; line-height: 1.5; margin: 0;">
+        If you did not attempt to sign in, someone may have entered your password. Reset your password immediately and alert a Super Admin.
+      </p>
+    `
+  );
+
+  try {
+    const info = await client.transporter.sendMail({
+      from: client.cfg.from,
+      to: params.to.trim(),
+      subject: `${params.otp} is your ${SITE_CONFIG.name} Admin verification code`,
+      html,
+    });
+
+    return { success: Boolean(info.messageId), messageId: info.messageId };
+  } catch (error) {
+    console.error("Failed to send admin OTP email:", formatSmtpError(error));
+    return { success: false, error: formatSmtpError(error) };
+  }
+}
+
+export async function sendAdminInviteEmail(params: {
+  to: string;
+  name: string;
+  role: string;
+  invitedByName: string;
+  setupUrl: string;
+  expiresHours?: number;
+}): Promise<EmailSendResult> {
+  const client = getSmtpTransporter();
+  if (!client) {
+    return {
+      success: false,
+      error: "Email service is not configured.",
+    };
+  }
+
+  const expiresHours = params.expiresHours ?? 24;
+  const safeName = escapeHtml(params.name.trim());
+  const safeEmail = escapeHtml(params.to.trim());
+  const safeRole = escapeHtml(params.role);
+  const safeInvitedBy = escapeHtml(params.invitedByName.trim());
+  const safeUrl = escapeHtml(params.setupUrl);
+
+  const html = buildAdminEmailWrapper(
+    "You've Been Invited as an Administrator",
+    `Complete your ${SITE_CONFIG.name} Admin account setup`,
+    `
+      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 16px;">
+        Hello ${safeName},
+      </p>
+      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px;">
+        <strong>${safeInvitedBy}</strong> has created an administrator account for you on the <strong>${escapeHtml(SITE_CONFIG.name)}</strong> Admin Portal.
+      </p>
+      <div style="background: #F6F9FF; border: 1px solid #dbeafe; border-radius: 10px; padding: 14px 16px; margin-bottom: 22px; font-size: 13px;">
+        <div style="margin-bottom: 6px;"><span style="color: #64748B;">Account Email:</span> <strong style="color: #0B1B4D;">${safeEmail}</strong></div>
+        <div><span style="color: #64748B;">Assigned Role:</span> <strong style="color: #0E4FCA;">${safeRole}</strong></div>
+      </div>
+      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 22px;">
+        Before accessing the dashboard, verify your email address and confirm your password using the secure link below (valid for <strong>${expiresHours} hours</strong>):
+      </p>
+      <div style="text-align: center; margin-bottom: 22px;">
+        <a href="${safeUrl}" style="display: inline-block; background: #0E4FCA; color: #FFFFFF; font-size: 14px; font-weight: 600; text-decoration: none; padding: 12px 26px; border-radius: 8px;">
+          Verify Email &amp; Set Password
+        </a>
+      </div>
+      <p style="font-size: 12px; color: #64748B; word-break: break-all; margin: 0;">
+        If the button does not work, copy and paste this URL:<br/>
+        <a href="${safeUrl}" style="color: #0E4FCA;">${safeUrl}</a>
+      </p>
+    `
+  );
+
+  try {
+    const info = await client.transporter.sendMail({
+      from: client.cfg.from,
+      to: params.to.trim(),
+      subject: `Administrator Account Invitation — ${SITE_CONFIG.name}`,
+      html,
+    });
+    return { success: Boolean(info.messageId), messageId: info.messageId };
+  } catch (error) {
+    console.error("Failed to send admin invite email:", formatSmtpError(error));
+    return { success: false, error: formatSmtpError(error) };
+  }
+}
+
+export async function sendAdminPasswordResetEmail(params: {
+  to: string;
+  name: string;
+  resetUrl: string;
+  expiresMinutes?: number;
+}): Promise<EmailSendResult> {
+  const client = getSmtpTransporter();
+  if (!client) {
+    return {
+      success: false,
+      error: "Email service is not configured.",
+    };
+  }
+
+  const expiresMinutes = params.expiresMinutes ?? 15;
+  const safeName = escapeHtml(params.name.trim() || "Administrator");
+  const safeUrl = escapeHtml(params.resetUrl);
+
+  const html = buildAdminEmailWrapper(
+    "Reset Your Admin Password",
+    "Secure one-time password reset request",
+    `
+      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 16px;">
+        Hello ${safeName},
+      </p>
+      <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 22px;">
+        We received a request to reset the password for your ${escapeHtml(SITE_CONFIG.name)} administrator account. Click the button below within <strong>${expiresMinutes} minutes</strong> to choose a new password.
+      </p>
+      <div style="text-align: center; margin-bottom: 22px;">
+        <a href="${safeUrl}" style="display: inline-block; background: #0E4FCA; color: #FFFFFF; font-size: 14px; font-weight: 600; text-decoration: none; padding: 12px 26px; border-radius: 8px;">
+          Reset Password
+        </a>
+      </div>
+      <p style="font-size: 12px; color: #64748B; word-break: break-all; margin: 0 0 14px;">
+        Or copy this link into your browser:<br/>
+        <a href="${safeUrl}" style="color: #0E4FCA;">${safeUrl}</a>
+      </p>
+      <p style="font-size: 13px; color: #64748B; line-height: 1.5; margin: 0;">
+        If you did not request a password reset, you can safely ignore this email. Your current password remains unchanged.
+      </p>
+    `
+  );
+
+  try {
+    const info = await client.transporter.sendMail({
+      from: client.cfg.from,
+      to: params.to.trim(),
+      subject: `Password Reset Request — ${SITE_CONFIG.name} Admin`,
+      html,
+    });
+    return { success: Boolean(info.messageId), messageId: info.messageId };
+  } catch (error) {
+    console.error("Failed to send password reset email:", formatSmtpError(error));
+    return { success: false, error: formatSmtpError(error) };
+  }
+}
+
 /**
  * Send internal notification email to Kreva Digital via Gmail SMTP.
  */
 export async function sendStudioEnquiryNotification(
   data: EnquiryEmailData
 ): Promise<EmailSendResult> {
-  const client = getGmailTransporter();
+  const client = getSmtpTransporter();
   if (!client) {
     console.error("Gmail SMTP credentials are not configured.");
     return {
@@ -295,7 +516,7 @@ export async function sendStudioEnquiryNotification(
 export async function sendClientAutoReply(
   data: EnquiryEmailData
 ): Promise<EmailSendResult> {
-  const client = getGmailTransporter();
+  const client = getSmtpTransporter();
   if (!client) {
     console.error("Gmail SMTP credentials are not configured.");
     return {

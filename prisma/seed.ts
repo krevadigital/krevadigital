@@ -1,4 +1,5 @@
 import { PrismaClient, ContentStatus, HireRole, Category, Tag } from "@prisma/client";
+import { seedInitialSuperAdmin } from "./seed-admin-helper";
 
 const prisma = new PrismaClient();
 
@@ -23,7 +24,13 @@ async function main() {
   await prisma.teamMember.deleteMany();
   await prisma.siteSetting.deleteMany();
   await prisma.statistic.deleteMany();
-  await prisma.adminUser.deleteMany();
+
+  const superAdminResult = await seedInitialSuperAdmin(prisma, { requireEnv: false });
+  if (superAdminResult.created) {
+    console.log(`✓ Seeded initial SUPER_ADMIN (${superAdminResult.email}).`);
+  } else {
+    console.log(`ℹ️  Super Admin seed skipped: ${superAdminResult.skippedReason}`);
+  }
 
   // ─── 1. CATEGORIES ─────────────────────────────────────────────
   const categoriesData = [

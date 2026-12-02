@@ -1,13 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
-import { useClerk } from "@clerk/nextjs";
 import { Clock, LogOut, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   ADMIN_BROADCAST_CHANNEL,
-  ADMIN_TAB_TOKEN_STORAGE_KEY,
   type AdminBroadcastMessage,
 } from "@/lib/admin-session-constants";
 
@@ -25,10 +22,6 @@ export function AdminSessionGuard({
   userEmail,
   children,
 }: AdminSessionGuardProps) {
-  const pathname = usePathname();
-  const { signOut } = useClerk();
-
-  const [tabAuthorized, setTabAuthorized] = useState(false);
   const [warningSecondsLeft, setWarningSecondsLeft] = useState<number | null>(
     null
   );
@@ -44,12 +37,6 @@ export function AdminSessionGuard({
     ) => {
       if (signingOutRef.current) return;
       signingOutRef.current = true;
-
-      try {
-        sessionStorage.removeItem(ADMIN_TAB_TOKEN_STORAGE_KEY);
-      } catch {
-        // ignore
-      }
 
       if (broadcast && channelRef.current) {
         try {
@@ -71,33 +58,12 @@ export function AdminSessionGuard({
         }).catch(() => null);
       }
 
-      await signOut().catch(() => null);
       window.location.replace(`/admin/login?reason=${encodeURIComponent(reason)}`);
     },
-    [signOut]
+    []
   );
 
-  // 1. Verify tabToken in sessionStorage synchronously on mount / route change
-  useEffect(() => {
-    let hasToken = false;
-    try {
-      const token = sessionStorage.getItem(ADMIN_TAB_TOKEN_STORAGE_KEY);
-      hasToken = Boolean(token && token.length >= 16);
-    } catch {
-      hasToken = false;
-    }
-
-    if (!hasToken) {
-      const next = encodeURIComponent(pathname || "/admin");
-      window.location.replace(`/admin/verify?next=${next}`);
-      return;
-    }
-
-    lastActivityRef.current = Date.now();
-    queueMicrotask(() => setTabAuthorized(true));
-  }, [pathname]);
-
-  // 2. BroadcastChannel instant sign-out sync across all admin tabs
+  // 1. BroadcastChannel instant sign-out sync across all admin tabs
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
     const channel = new BroadcastChannel(ADMIN_BROADCAST_CHANNEL);
@@ -115,7 +81,7 @@ export function AdminSessionGuard({
     };
   }, [performLogout]);
 
-  // 3. Guard browser Back/Forward cache (bfcache) restoration
+  // 2. Guard browser Back/Forward cache (bfcache) restoration
   useEffect(() => {
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -126,10 +92,9 @@ export function AdminSessionGuard({
     return () => window.removeEventListener("pageshow", handlePageShow);
   }, []);
 
-  // 4. Activity tracker + 60-second idle expiration dialog + auto sign-out
+  // 3. Activity tracker + 60-second idle expiration dialog + auto sign-out
   useEffect(() => {
-    if (!tabAuthorized) return;
-
+    lastActivityRef.current = Date.now();
     const totalIdleSeconds = Math.max(60, idleMinutes * 60);
     const warningThresholdMs = Math.max(
       10 * 1000,
@@ -182,31 +147,17 @@ export function AdminSessionGuard({
         window.removeEventListener(evt, recordActivity);
       }
     };
-  }, [idleMinutes, performLogout, tabAuthorized]);
+  }, [idleMinutes, performLogout]);
 
-  // 5. Periodic 30-second authenticated heartbeat + visibility wakeup check
+  // 4. Periodic 30-second authenticated heartbeat + visibility wakeup check
   useEffect(() => {
-    if (!tabAuthorized) return;
-
     const sendHeartbeat = async () => {
       if (signingOutRef.current) return;
-      let tabToken: string | null = null;
-      try {
-        tabToken = sessionStorage.getItem(ADMIN_TAB_TOKEN_STORAGE_KEY);
-      } catch {
-        tabToken = null;
-      }
-      if (!tabToken) {
-        void performLogout("session_expired", false);
-        return;
-      }
-
       try {
         const res = await fetch("/api/admin/session/heartbeat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
-          body: JSON.stringify({ tabToken }),
         });
 
         if (res.status === 401 || res.status === 403) {
@@ -232,58 +183,17 @@ export function AdminSessionGuard({
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [performLogout, tabAuthorized]);
-
-  // 6. Close-tab beacon on pagehide
-  useEffect(() => {
-    if (!tabAuthorized) return;
-
-    const handlePageHide = () => {
-      if (signingOutRef.current) return;
-      let tabToken: string | null = null;
-      try {
-        tabToken = sessionStorage.getItem(ADMIN_TAB_TOKEN_STORAGE_KEY);
-      } catch {
-        tabToken = null;
-      }
-      if (!tabToken || typeof navigator.sendBeacon !== "function") return;
-
-      const blob = new Blob([JSON.stringify({ tabToken })], {
-        type: "application/json",
-      });
-      navigator.sendBeacon("/api/admin/session/tab-close", blob);
-    };
-
-    window.addEventListener("pagehide", handlePageHide);
-    return () => window.removeEventListener("pagehide", handlePageHide);
-  }, [tabAuthorized]);
+  }, [performLogout]);
 
   const handleStaySignedIn = () => {
     lastActivityRef.current = Date.now();
     setWarningSecondsLeft(null);
-    let tabToken: string | null = null;
-    try {
-      tabToken = sessionStorage.getItem(ADMIN_TAB_TOKEN_STORAGE_KEY);
-    } catch {
-      tabToken = null;
-    }
-    if (tabToken) {
-      fetch("/api/admin/session/heartbeat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ tabToken }),
-      }).catch(() => null);
-    }
+    fetch("/api/admin/session/heartbeat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+    }).catch(() => null);
   };
-
-  if (!tabAuthorized) {
-    return (
-      <div className="min-h-dvh flex items-center justify-center bg-[var(--surface-subtle)] p-6">
-        <div className="w-8 h-8 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
 
   return (
     <>

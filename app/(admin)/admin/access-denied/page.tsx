@@ -1,11 +1,9 @@
 import React from "react";
 import Link from "next/link";
-import { auth } from "@clerk/nextjs/server";
-import { SignOutButton } from "@clerk/nextjs";
+import { ShieldAlert, ArrowLeft } from "lucide-react";
 import { SITE_CONFIG } from "@/lib/site-config";
-import { getCurrentClerkEmail, logSecurityEvent } from "@/lib/auth";
-import { ShieldAlert, ArrowLeft, LogOut } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { getCurrentAdminUser, logSecurityEvent } from "@/lib/auth";
+import { AdminAccessDeniedActions } from "@/components/admin/admin-access-denied-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -18,14 +16,13 @@ export const metadata = {
 };
 
 export default async function AccessDeniedPage() {
-  const { userId } = await auth();
-  if (userId) {
-    const email = (await getCurrentClerkEmail()) || `clerk:${userId}`;
+  const currentAdmin = await getCurrentAdminUser();
+  if (currentAdmin) {
     await logSecurityEvent({
-      adminEmail: email,
+      adminEmail: currentAdmin.email,
       action: "ADMIN_DENIED_ACCESS",
-      entityId: userId,
-      details: { route: "/admin/access-denied" },
+      entityId: currentAdmin.id,
+      details: { route: "/admin/access-denied", role: currentAdmin.role },
     });
   }
 
@@ -58,32 +55,15 @@ export default async function AccessDeniedPage() {
         </h1>
 
         <p className="text-sm text-[var(--muted)] leading-relaxed mb-8">
-          Your signed-in account is not authorized to access the{" "}
-          {SITE_CONFIG.name} admin dashboard. Only accounts in the verified
-          administrator allowlist or granted an admin role may enter.
+          Your current administrator role does not have permission to access this
+          section of the {SITE_CONFIG.name} dashboard. Super Admin privileges are
+          required for administrator management.
         </p>
 
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-          <SignOutButton redirectUrl="/admin/login?reason=signed_out">
-            <Button
-              variant="primary"
-              size="default"
-              className="w-full sm:w-auto bg-[var(--navy)] hover:bg-[var(--navy-deep)] flex items-center gap-2"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Sign Out</span>
-            </Button>
-          </SignOutButton>
-
-          <Link href="/" className="w-full sm:w-auto">
-            <Button variant="outline" size="default" className="w-full sm:w-auto">
-              Return Home
-            </Button>
-          </Link>
-        </div>
+        <AdminAccessDeniedActions isAuthenticated={Boolean(currentAdmin)} />
 
         <p className="mt-8 text-xs text-[var(--subtle)]">
-          If you believe this is an error, contact{" "}
+          Need elevated permissions? Contact{" "}
           <a
             href={`mailto:${SITE_CONFIG.contact.email}`}
             className="text-[var(--accent)] font-semibold underline"

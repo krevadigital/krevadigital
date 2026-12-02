@@ -310,8 +310,8 @@ export default async function AdminDashboardPage() {
             </CardHeader>
             <CardContent className="p-5 space-y-3 text-xs">
               <div className="flex items-center justify-between pb-2.5 border-b border-[var(--border)]">
-                <span className="text-[var(--muted)]">Auth Provider</span>
-                <span className="font-semibold text-[var(--navy)]">Clerk</span>
+                <span className="text-[var(--muted)]">Auth System</span>
+                <span className="font-semibold text-[var(--navy)]">Custom + Email OTP</span>
               </div>
               <div className="flex items-center justify-between pb-2.5 border-b border-[var(--border)]">
                 <span className="text-[var(--muted)]">Proxy Boundary</span>
@@ -326,8 +326,8 @@ export default async function AdminDashboardPage() {
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-[var(--muted)]">Email Allowlist</span>
-                <Badge variant="secondary">Strict</Badge>
+                <span className="text-[var(--muted)]">Role-Based Access</span>
+                <Badge variant="secondary">Strict RBAC</Badge>
               </div>
             </CardContent>
           </Card>
