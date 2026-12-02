@@ -56,12 +56,11 @@ function redirectToAdminLogin(
  *
  * Handles:
  * - Clerk authentication
+ * - Clerk Frontend API Proxy
  * - Admin session cookie validation
  * - Sliding session expiry
  * - Per-tab verification redirects
  * - Admin security headers
- *
- * Clerk Frontend API Proxy is disabled.
  */
 
 const proxyHandler = clerkMiddleware(
@@ -195,8 +194,9 @@ const proxyHandler = clerkMiddleware(
     return NextResponse.next();
   },
   {
+    // Enable Clerk Frontend API Proxy
     frontendApiProxy: {
-      enabled: false,
+      enabled: true,
     },
   }
 );
@@ -207,6 +207,9 @@ export const proxy = proxyHandler;
 
 export const config = {
   matcher: [
+    // Clerk Frontend API Proxy
+    "/__clerk/(.*)",
+
     // Skip Next.js internals and static files
     "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
 
