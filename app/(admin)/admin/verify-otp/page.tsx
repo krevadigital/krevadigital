@@ -48,16 +48,22 @@ async function loadPendingChallenge() {
     return null;
   }
 
-  const elapsedMs = Date.now() - challenge.lastSentAt.getTime();
+  const nowMs = Date.now();
+  const elapsedMs = nowMs - challenge.lastSentAt.getTime();
   const initialCooldownSeconds = Math.max(
     0,
     Math.ceil((60 * 1000 - elapsedMs) / 1000)
+  );
+  const initialSecondsLeft = Math.max(
+    0,
+    Math.ceil((challenge.expiresAt.getTime() - nowMs) / 1000)
   );
 
   return {
     maskedEmail: maskEmailAddress(challenge.admin.email),
     expiresAtIso: challenge.expiresAt.toISOString(),
     initialCooldownSeconds,
+    initialSecondsLeft,
   };
 }
 
@@ -77,6 +83,7 @@ export default async function AdminVerifyOtpPage() {
         maskedEmail={data.maskedEmail}
         initialExpiresAtIso={data.expiresAtIso}
         initialCooldownSeconds={data.initialCooldownSeconds}
+        initialSecondsLeft={data.initialSecondsLeft}
       />
     </AdminAuthShell>
   );

@@ -39,6 +39,69 @@ export class AdminAuthError extends Error {
   }
 }
 
+const TRANSIENT_PRISMA_CODES = new Set([
+  "P1001",
+  "P1002",
+  "P1008",
+  "P1017",
+  "P2024",
+]);
+
+function isTransientPrismaConnectionError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const record = err as { code?: unknown; message?: unknown };
+  if (
+    typeof record.code === "string" &&
+    TRANSIENT_PRISMA_CODES.has(record.code)
+  ) {
+    return true;
+  }
+  const message = typeof record.message === "string" ? record.message : "";
+  return /forcibly closed|connection pool|timed out|server has closed the connection|ECONNRESET|ETIMEDOUT/i.test(
+    message
+  );
+}
+
+async function fetchSessionWithRetry(sessionId: string) {
+  const queryArgs = {
+    where: { id: sessionId },
+    select: {
+      id: true,
+      adminId: true,
+      rememberMe: true,
+      lastActiveAt: true,
+      expiresAt: true,
+      revokedAt: true,
+      revokeReason: true,
+      admin: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          status: true,
+          profileImage: true,
+          emailVerified: true,
+          otpEnabled: true,
+          createdAt: true,
+          lastLoginAt: true,
+        },
+      },
+    },
+  };
+
+  try {
+    return await prisma.adminSession.findUnique(queryArgs);
+  } catch (err) {
+    if (!isTransientPrismaConnectionError(err)) {
+      throw err;
+    }
+    // Brief pause allows Prisma to discard the closed socket and acquire a healthy connection
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return prisma.adminSession.findUnique(queryArgs);
+  }
+}
+
 /**
  * Write a security or admin activity event directly to ActivityLog.
  */
@@ -66,7 +129,7 @@ export async function logSecurityEvent(params: {
 
 type SessionResolution =
   | { ok: true; admin: AuthenticatedAdmin }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; isTransient?: boolean };
 
 /**
  * Resolve and validate the current authenticated administrator session against PostgreSQL.
@@ -79,18 +142,20 @@ const resolveAuthenticatedAdmin = cache(async (): Promise<SessionResolution> => 
     const tokenResult = await verifyAdminSessionToken(rawToken);
 
     if (!tokenResult.valid) {
-      if (tokenResult.payload?.sid && (tokenResult.reason === "idle_timeout" || tokenResult.reason === "expired")) {
-        try {
-          await prisma.adminSession.updateMany({
+      if (
+        tokenResult.payload?.sid &&
+        (tokenResult.reason === "idle_timeout" ||
+          tokenResult.reason === "expired")
+      ) {
+        prisma.adminSession
+          .updateMany({
             where: { id: tokenResult.payload.sid, revokedAt: null },
             data: {
               revokedAt: new Date(),
               revokeReason: tokenResult.reason.toUpperCase(),
             },
-          });
-        } catch {
-          // Best-effort revocation
-        }
+          })
+          .catch(() => null);
       }
       return {
         ok: false,
@@ -103,25 +168,7 @@ const resolveAuthenticatedAdmin = cache(async (): Promise<SessionResolution> => 
       };
     }
 
-    const session = await prisma.adminSession.findUnique({
-      where: { id: tokenResult.payload.sid },
-      include: {
-        admin: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            role: true,
-            status: true,
-            profileImage: true,
-            emailVerified: true,
-            otpEnabled: true,
-            createdAt: true,
-            lastLoginAt: true,
-          },
-        },
-      },
-    });
+    const session = await fetchSessionWithRetry(tokenResult.payload.sid);
 
     if (!session || session.adminId !== tokenResult.payload.aid) {
       return { ok: false, reason: "session_expired" };
@@ -174,8 +221,11 @@ const resolveAuthenticatedAdmin = cache(async (): Promise<SessionResolution> => 
       return { ok: false, reason: "email_unverified" };
     }
 
-    // Throttled sliding activity refresh
-    if (now - session.lastActiveAt.getTime() >= ADMIN_SESSION_REFRESH_INTERVAL_MS) {
+    // Throttled sliding activity refresh (once per minute)
+    if (
+      now - session.lastActiveAt.getTime() >=
+      ADMIN_SESSION_REFRESH_INTERVAL_MS
+    ) {
       await prisma.adminSession
         .update({
           where: { id: session.id },
@@ -217,6 +267,13 @@ const resolveAuthenticatedAdmin = cache(async (): Promise<SessionResolution> => 
     };
   } catch (err) {
     console.error("Error verifying admin session:", err);
+    if (isTransientPrismaConnectionError(err)) {
+      return {
+        ok: false,
+        reason: "service_unavailable",
+        isTransient: true,
+      };
+    }
     return { ok: false, reason: "auth_required" };
   }
 });
@@ -243,7 +300,13 @@ export async function requireAdminAuth(
 
   if (!result.ok) {
     if (options.redirectOnFail === false) {
-      throw new AdminAuthError("Authentication required", 401, result.reason);
+      throw new AdminAuthError(
+        result.isTransient
+          ? "Database connection temporarily unavailable"
+          : "Authentication required",
+        result.isTransient ? 503 : 401,
+        result.reason
+      );
     }
     redirect(`/admin/login?reason=${encodeURIComponent(result.reason)}`);
   }
@@ -256,7 +319,11 @@ export async function requireAdminAuth(
       details: { reason: "insufficient_role", role: result.admin.role },
     });
     if (options.redirectOnFail === false) {
-      throw new AdminAuthError("Forbidden: insufficient permissions", 403, "insufficient_role");
+      throw new AdminAuthError(
+        "Forbidden: insufficient permissions",
+        403,
+        "insufficient_role"
+      );
     }
     redirect("/admin/access-denied");
   }

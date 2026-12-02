@@ -14,7 +14,8 @@ interface AdminSessionGuardProps {
   children: React.ReactNode;
 }
 
-const HEARTBEAT_INTERVAL_MS = 30 * 1000;
+const HEARTBEAT_INTERVAL_MS = 60 * 1000;
+const MIN_HEARTBEAT_COOLDOWN_MS = 15 * 1000;
 const WARNING_LEAD_SECONDS = 60;
 
 export function AdminSessionGuard({
@@ -28,6 +29,8 @@ export function AdminSessionGuard({
 
   const lastActivityRef = useRef<number>(0);
   const signingOutRef = useRef<boolean>(false);
+  const heartbeatInFlightRef = useRef<boolean>(false);
+  const lastHeartbeatAtRef = useRef<number>(0);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   const performLogout = useCallback(
@@ -61,6 +64,38 @@ export function AdminSessionGuard({
       window.location.replace(`/admin/login?reason=${encodeURIComponent(reason)}`);
     },
     []
+  );
+
+  const sendHeartbeat = useCallback(
+    async (force = false) => {
+      if (signingOutRef.current || heartbeatInFlightRef.current) return;
+
+      const now = Date.now();
+      if (!force && now - lastHeartbeatAtRef.current < MIN_HEARTBEAT_COOLDOWN_MS) {
+        return;
+      }
+
+      heartbeatInFlightRef.current = true;
+      lastHeartbeatAtRef.current = now;
+
+      try {
+        const res = await fetch("/api/admin/session/heartbeat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+        });
+
+        if (res.status === 401 || res.status === 403) {
+          void performLogout("session_expired", true);
+        }
+        // Ignore 503 transient DB hiccups so temporary pool/network blips don't force logout
+      } catch {
+        // Transient network hiccup; next tick retries
+      } finally {
+        heartbeatInFlightRef.current = false;
+      }
+    },
+    [performLogout]
   );
 
   // 1. BroadcastChannel instant sign-out sync across all admin tabs
@@ -149,32 +184,19 @@ export function AdminSessionGuard({
     };
   }, [idleMinutes, performLogout]);
 
-  // 4. Periodic 30-second authenticated heartbeat + visibility wakeup check
+  // 4. Periodic 60-second authenticated heartbeat (visible tabs only) + visibility wakeup check
   useEffect(() => {
-    const sendHeartbeat = async () => {
-      if (signingOutRef.current) return;
-      try {
-        const res = await fetch("/api/admin/session/heartbeat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-        });
-
-        if (res.status === 401 || res.status === 403) {
-          void performLogout("session_expired", true);
-        }
-      } catch {
-        // Transient network hiccup; next 30s tick retries
-      }
-    };
+    lastHeartbeatAtRef.current = Date.now();
 
     const interval = window.setInterval(() => {
-      void sendHeartbeat();
+      if (document.visibilityState === "visible") {
+        void sendHeartbeat(false);
+      }
     }, HEARTBEAT_INTERVAL_MS);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        void sendHeartbeat();
+        void sendHeartbeat(false);
       }
     };
 
@@ -183,16 +205,12 @@ export function AdminSessionGuard({
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [performLogout]);
+  }, [sendHeartbeat]);
 
   const handleStaySignedIn = () => {
     lastActivityRef.current = Date.now();
     setWarningSecondsLeft(null);
-    fetch("/api/admin/session/heartbeat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-    }).catch(() => null);
+    void sendHeartbeat(true);
   };
 
   return (

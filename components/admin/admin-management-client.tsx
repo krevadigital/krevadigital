@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useSyncExternalStore } from "react";
 import { AdminRole, AdminStatus } from "@prisma/client";
 import {
   AlertCircle,
@@ -121,6 +121,11 @@ export function AdminManagementClient({
   const [confirmSubmitting, setConfirmSubmitting] = useState(false);
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [togglingOtpId, setTogglingOtpId] = useState<string | null>(null);
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
 
   const activeSuperAdminCount = useMemo(
     () =>
@@ -146,31 +151,7 @@ export function AdminManagementClient({
       if (roleFilter !== "ALL" && a.role !== roleFilter) return false;
       if (statusFilter !== "ALL" && a.status !== statusFilter) return false;
       if (!q) return true;
-      const handleToggleAdminOtp = async (admin: AdminRecordDTO) => {
-    if (togglingOtpId) return;
-    setTogglingOtpId(admin.id);
-    setBanner(null);
-    try {
-      const res = await toggleAdminOtp(admin.id, !admin.otpEnabled);
-      setAdmins((prev) =>
-        prev.map((a) => (a.id === res.admin.id ? res.admin : a))
-      );
-      setBanner({
-        tone: "success",
-        text: `Email OTP is now ${res.admin.otpEnabled ? "ON" : "OFF"} for ${res.admin.email}.`,
-      });
-    } catch (err) {
-      setBanner({
-        tone: "error",
-        text:
-          err instanceof Error ? err.message : "Failed to update OTP setting.",
-      });
-    } finally {
-      setTogglingOtpId(null);
-    }
-  };
-
-  return (
+      return (
         a.name.toLowerCase().includes(q) || a.email.toLowerCase().includes(q)
       );
     });
@@ -189,6 +170,7 @@ export function AdminManagementClient({
       year: "numeric",
       hour: "numeric",
       minute: "2-digit",
+      ...(mounted ? {} : { timeZone: "UTC" }),
     }).format(new Date(iso));
   };
 
@@ -555,31 +537,7 @@ export function AdminManagementClient({
                       const isSelf = admin.id === currentAdminId;
                       const protectLastSuper = isLastActiveSuperAdmin(admin);
 
-                      const handleToggleAdminOtp = async (admin: AdminRecordDTO) => {
-    if (togglingOtpId) return;
-    setTogglingOtpId(admin.id);
-    setBanner(null);
-    try {
-      const res = await toggleAdminOtp(admin.id, !admin.otpEnabled);
-      setAdmins((prev) =>
-        prev.map((a) => (a.id === res.admin.id ? res.admin : a))
-      );
-      setBanner({
-        tone: "success",
-        text: `Email OTP is now ${res.admin.otpEnabled ? "ON" : "OFF"} for ${res.admin.email}.`,
-      });
-    } catch (err) {
-      setBanner({
-        tone: "error",
-        text:
-          err instanceof Error ? err.message : "Failed to update OTP setting.",
-      });
-    } finally {
-      setTogglingOtpId(null);
-    }
-  };
-
-  return (
+                      return (
                         <tr
                           key={admin.id}
                           className="hover:bg-[var(--surface-subtle)]/60 transition-colors"
@@ -789,31 +747,7 @@ export function AdminManagementClient({
                   const isSelf = admin.id === currentAdminId;
                   const protectLastSuper = isLastActiveSuperAdmin(admin);
 
-                  const handleToggleAdminOtp = async (admin: AdminRecordDTO) => {
-    if (togglingOtpId) return;
-    setTogglingOtpId(admin.id);
-    setBanner(null);
-    try {
-      const res = await toggleAdminOtp(admin.id, !admin.otpEnabled);
-      setAdmins((prev) =>
-        prev.map((a) => (a.id === res.admin.id ? res.admin : a))
-      );
-      setBanner({
-        tone: "success",
-        text: `Email OTP is now ${res.admin.otpEnabled ? "ON" : "OFF"} for ${res.admin.email}.`,
-      });
-    } catch (err) {
-      setBanner({
-        tone: "error",
-        text:
-          err instanceof Error ? err.message : "Failed to update OTP setting.",
-      });
-    } finally {
-      setTogglingOtpId(null);
-    }
-  };
-
-  return (
+                  return (
                     <div key={admin.id} className="p-4 sm:p-5 space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">

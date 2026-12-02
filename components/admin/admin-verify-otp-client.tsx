@@ -17,21 +17,21 @@ interface AdminVerifyOtpClientProps {
   maskedEmail: string;
   initialExpiresAtIso: string;
   initialCooldownSeconds: number;
+  initialSecondsLeft: number;
 }
 
 export function AdminVerifyOtpClient({
   maskedEmail,
   initialExpiresAtIso,
   initialCooldownSeconds,
+  initialSecondsLeft,
 }: AdminVerifyOtpClientProps) {
   const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const [expiresAtMs, setExpiresAtMs] = useState<number>(() =>
     new Date(initialExpiresAtIso).getTime()
   );
-  const [secondsLeft, setSecondsLeft] = useState<number>(() =>
-    Math.max(0, Math.ceil((new Date(initialExpiresAtIso).getTime() - Date.now()) / 1000))
-  );
+  const [secondsLeft, setSecondsLeft] = useState<number>(initialSecondsLeft);
   const [cooldown, setCooldown] = useState<number>(initialCooldownSeconds);
   const [verifying, setVerifying] = useState(false);
   const [resending, setResending] = useState(false);

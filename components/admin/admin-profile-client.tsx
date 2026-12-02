@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -77,6 +77,11 @@ export function AdminProfileClient({ profile }: AdminProfileClientProps) {
 
   const [otpEnabled, setOtpEnabled] = useState(profile.otpEnabled);
   const [togglingOtp, setTogglingOtp] = useState(false);
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
 
   const [feedback, setFeedback] = useState<{
     tone: "success" | "error";
@@ -84,36 +89,7 @@ export function AdminProfileClient({ profile }: AdminProfileClientProps) {
   } | null>(null);
 
   useEffect(() => {
-    const handleToggleOtp = async () => {
-    if (togglingOtp) return;
-    const next = !otpEnabled;
-    setTogglingOtp(true);
-    setFeedback(null);
-
-    try {
-      const res = await toggleOwnOtp(next);
-      setOtpEnabled(res.otpEnabled);
-      setFeedback({
-        tone: "success",
-        text: res.otpEnabled
-          ? "Email OTP verification is now ON. A 6-digit code will be sent to your email when you sign in."
-          : "Email OTP verification is now OFF. You can sign in directly without an email OTP code.",
-      });
-      router.refresh();
-    } catch (err) {
-      setFeedback({
-        tone: "error",
-        text:
-          err instanceof Error
-            ? err.message
-            : "Failed to update email OTP setting.",
-      });
-    } finally {
-      setTogglingOtp(false);
-    }
-  };
-
-  return () => {
+    return () => {
       if (previewUrl) {
         URL.revokeObjectURL(previewUrl);
       }
@@ -137,6 +113,7 @@ export function AdminProfileClient({ profile }: AdminProfileClientProps) {
       year: "numeric",
       hour: "numeric",
       minute: "2-digit",
+      ...(mounted ? {} : { timeZone: "UTC" }),
     }).format(new Date(iso));
   };
 
