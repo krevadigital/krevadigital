@@ -175,7 +175,7 @@ export function AdminHeader({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           {/* Left: Kreva Digital Logo */}
           <div className="flex items-center gap-4 shrink-0">
-            <KrevaLogo variant="full" surface="dark" size="sm" href="/admin" />
+            <KrevaLogo variant="full" surface="dark" size="sm" href="/" />
           </div>
 
           {/* Center: Desktop Horizontal Nav (1024px+) */}
@@ -425,7 +425,7 @@ export function AdminHeader({
         >
           {/* Drawer Top */}
           <div className="px-4 sm:px-6 h-16 flex items-center justify-between border-b border-white/10 shrink-0">
-            <KrevaLogo variant="full" surface="dark" size="sm" href="/admin" />
+            <KrevaLogo variant="full" surface="dark" size="sm" href="/" />
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}

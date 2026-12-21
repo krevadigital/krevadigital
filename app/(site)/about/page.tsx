@@ -1,9 +1,7 @@
 import React from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { Metadata } from "next";
 import { SITE_CONFIG } from "@/lib/site-config";
-import { STUDIO_TEAM } from "@/lib/data";
 import { Button } from "@/components/ui/button";
 import { SectionHeader } from "@/components/site/section-header";
 
@@ -118,47 +116,6 @@ export default function AboutPage() {
                 <p className="text-sm sm:text-base text-[var(--muted)] leading-relaxed max-w-[65ch]">
                   {principle.description}
                 </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ─── STUDIO TEAM ─────────────────────────────────────────── */}
-      <section className="section-pad border-b border-[var(--border)] bg-[var(--surface-subtle)]">
-        <div className="container-kreva">
-          <SectionHeader
-            title="The team behind the work."
-            description="Senior designers and technical architects leading every commission from kickoff through launch."
-          />
-
-          <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {STUDIO_TEAM.map((member) => (
-              <div
-                key={member.name}
-                className="group bg-white rounded-xl border border-[var(--border)] overflow-hidden flex flex-col"
-              >
-                <div className="relative aspect-[4/3] bg-[var(--surface)] overflow-hidden">
-                  <Image
-                    src={member.photoUrl}
-                    alt={member.name}
-                    fill
-                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-                    className="object-cover transition-transform duration-500 group-hover:scale-105"
-                  />
-                </div>
-
-                <div className="p-5 flex-1">
-                  <h3 className="text-fluid-h3 font-semibold text-[var(--navy)]">
-                    {member.name}
-                  </h3>
-                  <span className="text-xs font-semibold text-[var(--accent)] block mt-1">
-                    {member.role}
-                  </span>
-                  <p className="text-sm text-[var(--muted)] leading-relaxed mt-2.5">
-                    {member.bio}
-                  </p>
-                </div>
               </div>
             ))}
           </div>
