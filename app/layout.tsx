@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 import { SITE_CONFIG } from "@/lib/site-config";
 
@@ -67,6 +69,8 @@ export default function RootLayout({
     <html lang="en" className={`${sansFont.variable} scroll-smooth`}>
       <body className="min-h-dvh bg-[var(--background)] text-[var(--foreground)] font-sans antialiased selection:bg-[var(--accent)] selection:text-white overflow-x-hidden">
         {children}
+        <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );
